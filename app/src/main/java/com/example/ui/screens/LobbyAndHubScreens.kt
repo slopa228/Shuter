@@ -1,0 +1,455 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.model.GameCatalog
+import com.example.data.model.InventoryItem
+import com.example.data.model.ItemRarity
+import com.example.data.model.PlayerProfile
+import com.example.ui.theme.AmberGold
+import com.example.ui.theme.DangerCrimson
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.EmeraldHp
+import com.example.ui.theme.EpicViolet
+import com.example.ui.theme.SlateBorder
+import com.example.ui.theme.SlateRaised
+import com.example.ui.theme.SlateSurface
+import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.VoidBg
+
+@Composable
+private fun HubTopBar(title: String, coins: Long, onBack: () -> Unit, trailing: @Composable (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("hub_back_button")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = Color.White)
+        }
+        Text(title, style = MaterialTheme.typography.headlineLarge, color = AmberGold, modifier = Modifier.weight(1f))
+        Surface(
+            color = SlateRaised,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+        ) {
+            Text("$coins 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+        }
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun MapsScreen(
+    selectedMapId: String,
+    explorationMap: Map<String, Int>,
+    coins: Long,
+    onBack: () -> Unit,
+    onSelectMap: (String) -> Unit,
+    onResetCurrent: () -> Unit
+) {
+    BackHandler { onBack() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBg)
+            .safeDrawingPadding()
+            .widthIn(max = 680.dp)
+    ) {
+        HubTopBar("КАРТЫ", coins, onBack) {
+            IconButton(onClick = onResetCurrent) {
+                Icon(Icons.Default.Refresh, contentDescription = "Сбросить сундуки и босса", tint = ElectricCyan)
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(GameCatalog.maps) { map ->
+                val isCurrent = map.id == selectedMapId
+                val pct = explorationMap[map.id] ?: 0
+                val accent = Color(map.accentColor)
+                Surface(
+                    color = SlateSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(if (isCurrent) 2.dp else 1.dp, if (isCurrent) accent else SlateBorder, RoundedCornerShape(12.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(map.name, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                                Text(map.subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            }
+                            Surface(
+                                color = accent.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Сложн. ${"★".repeat(map.difficulty)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Text("Исследовано: $pct%   •   Сундуков: ${map.chestSpawns.size}   •   Босс: ${map.bossName}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            color = accent,
+                            trackColor = VoidBg,
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                        )
+                        Button(
+                            onClick = { onSelectMap(map.id) },
+                            colors = ButtonDefaults.buttonColors(containerColor = if (isCurrent) EmeraldHp else AmberGold, contentColor = VoidBg),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("map_play_${map.id}")
+                        ) {
+                            Icon(Icons.Default.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isCurrent) "ВЕРНУТЬСЯ В БОЙ" else "ПЕРЕЙТИ НА КАРТУ", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+fun InventoryScreen(
+    profile: PlayerProfile,
+    items: List<InventoryItem>,
+    onBack: () -> Unit,
+    onEquip: (InventoryItem, Boolean) -> Unit,
+    onUseConsumable: (InventoryItem) -> Unit
+) {
+    BackHandler { onBack() }
+    val equippedWeapon = GameCatalog.weaponById(profile.equippedWeaponId)
+    val equippedArmor = GameCatalog.armorById(profile.equippedArmorId)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBg)
+            .safeDrawingPadding()
+            .widthIn(max = 680.dp)
+    ) {
+        HubTopBar("ИНВЕНТАРЬ", profile.coins, onBack)
+
+        // Equipped Loadout Summary
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LoadoutCard("ОРУЖИЕ", equippedWeapon.name, "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}", equippedWeapon.rarity.color, Modifier.weight(1f))
+            LoadoutCard("БРОНЯ", equippedArmor?.name ?: "Снята", "Защита ${profile.defenseRating}  +${profile.maxArmor} щит", equippedArmor?.rarity?.color ?: SlateBorder, Modifier.weight(1f))
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (items.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Инвентарь пуст — открывайте сундуки на карте!", color = TextSecondary)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(items, key = { it.docId }) { item ->
+                    val rarity = enumValues<ItemRarity>().firstOrNull { it.name == item.rarity } ?: ItemRarity.COMMON
+                    Surface(
+                        color = SlateSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, if (item.equipped) EmeraldHp else rarity.color.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name + if (item.quantity > 1) " ×${item.quantity}" else "", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                                    Text("${rarity.labelRu}  •  ${categoryLabel(item.category)}", style = MaterialTheme.typography.bodyMedium, color = rarity.color)
+                                }
+                                if (item.equipped) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = "Экипировано", tint = EmeraldHp, modifier = Modifier.size(22.dp))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (item.damage > 0) Text("Урон: ${item.damage}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                                if (item.defense > 0) Text("Защита: ${item.defense}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                                if (item.bonusHp > 0) Text("+HP: ${item.bonusHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
+                            }
+                            when (item.category) {
+                                "CONSUMABLE" -> Button(
+                                    onClick = { onUseConsumable(item) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text("ИСПОЛЬЗОВАТЬ", style = MaterialTheme.typography.labelLarge)
+                                }
+                                else -> if (item.equipped) {
+                                    OutlinedButton(
+                                        onClick = { onEquip(item, false) },
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text("СНЯТЬ", style = MaterialTheme.typography.labelLarge, color = DangerCrimson)
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onEquip(item, true) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = VoidBg),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text("ЭКИПИРОВАТЬ", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(20.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadoutCard(slot: String, name: String, stat: String, borderCol: Color, modifier: Modifier) {
+    Surface(
+        color = SlateRaised,
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier.border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(slot, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(name, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
+            Text(stat, style = MaterialTheme.typography.bodyMedium, color = borderCol, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun ShopScreen(
+    profile: PlayerProfile,
+    inventory: List<InventoryItem>,
+    onBack: () -> Unit,
+    onBuyWeapon: (String) -> Unit,
+    onBuyArmor: (String) -> Unit,
+    onBuyConsumable: (String) -> Unit,
+    onUpgrade: (statKey: String, label: String) -> Unit
+) {
+    BackHandler { onBack() }
+    var tab by remember { mutableIntStateOf(0) }
+    val ownedIds = remember(inventory) { inventory.map { it.itemDefId }.toSet() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBg)
+            .safeDrawingPadding()
+            .widthIn(max = 680.dp)
+    ) {
+        HubTopBar("МАГАЗИН", profile.coins, onBack)
+
+        TabRow(selectedTabIndex = tab, containerColor = SlateSurface, contentColor = AmberGold) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Снаряжение") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Расходники") })
+            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Прокачка") })
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (tab) {
+                0 -> {
+                    item { Text("ОРУЖИЕ", style = MaterialTheme.typography.labelLarge, color = AmberGold) }
+                    items(GameCatalog.weapons.filter { it.price > 0 }) { w ->
+                        val owned = w.id in ownedIds
+                        ShopItemCard(
+                            title = w.name,
+                            subtitle = w.description,
+                            statText = "Урон ${w.damage}×${w.pellets}  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}",
+                            price = w.price,
+                            rarityColor = w.rarity.color,
+                            canAfford = profile.coins >= w.price,
+                            alreadyOwned = owned,
+                            onBuy = { onBuyWeapon(w.id) }
+                        )
+                    }
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("БРОНЯ И ЗАЩИТА", style = MaterialTheme.typography.labelLarge, color = ElectricCyan)
+                    }
+                    items(GameCatalog.armors.filter { it.price > 0 }) { a ->
+                        val owned = a.id in ownedIds
+                        ShopItemCard(
+                            title = a.name,
+                            subtitle = a.description,
+                            statText = "Защита ${a.defense}  •  +${a.bonusHp} HP  •  +${a.shieldPoints} щит",
+                            price = a.price,
+                            rarityColor = a.rarity.color,
+                            canAfford = profile.coins >= a.price,
+                            alreadyOwned = owned,
+                            onBuy = { onBuyArmor(a.id) }
+                        )
+                    }
+                }
+                1 -> {
+                    items(GameCatalog.consumables) { c ->
+                        ShopItemCard(
+                            title = c.name,
+                            subtitle = c.description,
+                            statText = buildString {
+                                if (c.healHp > 0) append("+${c.healHp} HP ")
+                                if (c.healArmor > 0) append("+${c.healArmor} Щит")
+                            },
+                            price = c.price,
+                            rarityColor = c.rarity.color,
+                            canAfford = profile.coins >= c.price,
+                            alreadyOwned = false,
+                            onBuy = { onBuyConsumable(c.id) }
+                        )
+                    }
+                }
+                else -> {
+                    val upgrades = listOf(
+                        Triple("hpUpgrade", "Здоровье (+25 HP / ур.)", profile.hpUpgrade.toInt()),
+                        Triple("damageUpgrade", "Урон оружия (+12% / ур.)", profile.damageUpgrade.toInt()),
+                        Triple("defenseUpgrade", "Защита и щит (+6 / ур.)", profile.defenseUpgrade.toInt()),
+                        Triple("speedUpgrade", "Скорость бега (+8% / ур.)", profile.speedUpgrade.toInt())
+                    )
+                    items(upgrades) { (key, label, tier) ->
+                        val cost = GameCatalog.upgradeCost(tier)
+                        val maxed = tier >= 10
+                        Surface(
+                            color = SlateSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.TrendingUp, contentDescription = null, tint = EpicViolet)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(label, style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
+                                    Text("$tier/10", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { tier / 10f },
+                                    color = EpicViolet,
+                                    trackColor = VoidBg,
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                                Button(
+                                    onClick = { onUpgrade(key, label) },
+                                    enabled = !maxed && profile.coins >= cost,
+                                    colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text(if (maxed) "МАКСИМУМ" else "УЛУЧШИТЬ ЗА $cost 🪙", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Spacer(modifier = Modifier.height(20.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ShopItemCard(
+    title: String,
+    subtitle: String,
+    statText: String,
+    price: Int,
+    rarityColor: Color,
+    canAfford: Boolean,
+    alreadyOwned: Boolean,
+    onBuy: () -> Unit
+) {
+    Surface(
+        color = SlateSurface,
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth().border(1.5.dp, rarityColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(statText, style = MaterialTheme.typography.labelLarge, color = rarityColor)
+            Button(
+                onClick = onBuy,
+                enabled = !alreadyOwned && canAfford,
+                colors = ButtonDefaults.buttonColors(containerColor = if (alreadyOwned) SlateRaised else AmberGold, contentColor = VoidBg),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text(if (alreadyOwned) "УЖЕ В ИНВЕНТАРЕ" else "КУПИТЬ ЗА $price 🪙", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+private fun categoryLabel(cat: String): String = when (cat) {
+    "WEAPON" -> "Оружие"
+    "ARMOR" -> "Броня"
+    "CONSUMABLE" -> "Расходник"
+    else -> cat
+}

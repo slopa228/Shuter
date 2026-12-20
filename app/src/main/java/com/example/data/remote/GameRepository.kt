@@ -1,0 +1,848 @@
+package com.example.data.remote
+
+import com.example.data.model.AdminAuditLog
+import com.example.data.model.GameCatalog
+import com.example.data.model.InventoryItem
+import com.example.data.model.PlayerPrivateInfo
+import com.example.data.model.PlayerProfile
+import com.example.data.model.RoomBoss
+import com.example.data.model.RoomChest
+import com.example.data.model.RoomEvent
+import com.example.data.model.RoomPlayer
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+class GameRepository(private val db: FirebaseFirestore) {
+    private val auth = Firebase.auth
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid ?: throw IllegalStateException("Требуется авторизация через Google.")
+
+    private fun safeCatchLog(error: Throwable, op: OperationType, path: String, expectedUid: String?) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && (expectedUid == null || auth.currentUser?.uid == expectedUid)) {
+            handleFirestoreError(exceptionToLog, op, path)
+        }
+    }
+
+    // --- ADMIN VERIFICATION (mirrors firestore.rules isAdmin()) ---
+    suspend fun checkAdminAccess(): Boolean {
+        return try {
+            val user = auth.currentUser ?: return false
+            if (user.email == BOOTSTRAP_ADMIN_EMAIL && user.isEmailVerified) return true
+            val doc = db.collection("admins").document(user.uid).get().await()
+            doc.exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // --- PROFILE & INITIAL REGISTRATION ---
+    suspend fun ensurePlayerExists(
+        nickname: String,
+        skinColor: String = "#F1C27D",
+        hairStyle: Int = 0,
+        hairColor: String = "#1F2937",
+        outfitColor: String = "#00E5FF"
+    ): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val docPath = "players/$uid"
+        return try {
+            val docRef = db.collection("players").document(uid)
+            val snap = docRef.get().await()
+            val isNew = !snap.exists()
+            if (isNew) {
+                val cleanNick = nickname.trim().take(20).let { if (it.length < 2) "Боец" else it }
+                val payload = mapOf(
+                    "userId" to uid,
+                    "nickname" to cleanNick,
+                    "skinColor" to skinColor,
+                    "hairStyle" to hairStyle.coerceIn(0, 5),
+                    "hairColor" to hairColor,
+                    "outfitColor" to outfitColor,
+                    "coins" to 250L,
+                    "level" to 1L,
+                    "xp" to 0L,
+                    "hpUpgrade" to 0L,
+                    "speedUpgrade" to 0L,
+                    "damageUpgrade" to 0L,
+                    "defenseUpgrade" to 0L,
+                    "equippedWeaponId" to "rusty_pistol",
+                    "equippedArmorId" to "cloth_vest",
+                    "totalKills" to 0L,
+                    "bossKills" to 0L,
+                    "chestsOpened" to 0L,
+                    "role" to "player",
+                    "banned" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+
+                // Starter weapon & armor in inventory
+                addInventoryItem(
+                    itemDefId = "rusty_pistol",
+                    name = "Пистолет «Искра»",
+                    category = "WEAPON",
+                    rarity = "COMMON",
+                    damage = 18,
+                    defense = 0,
+                    bonusHp = 0,
+                    quantity = 1,
+                    equipped = true
+                )
+                addInventoryItem(
+                    itemDefId = "cloth_vest",
+                    name = "Тканевый жилет",
+                    category = "ARMOR",
+                    rarity = "COMMON",
+                    damage = 0,
+                    defense = 8,
+                    bonusHp = 15,
+                    quantity = 1,
+                    equipped = true
+                )
+                addInventoryItem(
+                    itemDefId = "medkit_s",
+                    name = "Аптечка",
+                    category = "CONSUMABLE",
+                    rarity = "COMMON",
+                    damage = 0,
+                    defense = 0,
+                    bonusHp = 60,
+                    quantity = 2,
+                    equipped = false
+                )
+            }
+
+            // Isolated PII private account doc
+            val privRef = docRef.collection("private").document("account")
+            val privSnap = privRef.get().await()
+            val email = auth.currentUser?.email
+            if (!privSnap.exists()) {
+                val privMap = buildMap<String, Any> {
+                    put("userId", uid)
+                    if (!email.isNullOrBlank()) put("email", email.take(120))
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                }
+                privRef.set(privMap).await()
+            } else {
+                val updMap = buildMap<String, Any> {
+                    if (!email.isNullOrBlank()) put("email", email.take(120))
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                }
+                privRef.update(updMap).await()
+            }
+            Result.success(isNew)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observePlayerProfile(userId: String): Flow<PlayerProfile?> = flow {
+        val path = "players/$userId"
+        emitAll(
+            db.collection("players").document(userId)
+                .snapshots()
+                .map { snap -> snap.toObject(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeInventory(userId: String): Flow<List<InventoryItem>> = flow {
+        val path = "players/$userId/inventory"
+        emitAll(
+            db.collection("players").document(userId).collection("inventory")
+                .snapshots()
+                .map { snap -> snap.toObjects(InventoryItem::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveAppearance(
+        nickname: String,
+        skinColor: String,
+        hairStyle: Int,
+        hairColor: String,
+        outfitColor: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val cleanNick = nickname.trim().take(20)
+        if (cleanNick.length < 2) return Result.failure(IllegalArgumentException("Никнейм от 2 до 20 символов"))
+        val path = "players/$uid"
+        return try {
+            db.collection("players").document(uid).update(
+                mapOf(
+                    "nickname" to cleanNick,
+                    "skinColor" to skinColor,
+                    "hairStyle" to hairStyle.coerceIn(0, 5),
+                    "hairColor" to hairColor,
+                    "outfitColor" to outfitColor,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addInventoryItem(
+        itemDefId: String,
+        name: String,
+        category: String,
+        rarity: String,
+        damage: Int,
+        defense: Int,
+        bonusHp: Int,
+        quantity: Int = 1,
+        equipped: Boolean = false
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val colPath = "players/$uid/inventory"
+        return try {
+            val colRef = db.collection("players").document(uid).collection("inventory")
+            // Check if item already owned -> increment quantity
+            val existingQuery = colRef.whereEqualTo("itemDefId", itemDefId).get().await()
+            if (!existingQuery.isEmpty) {
+                val doc = existingQuery.documents.first()
+                val curQty = (doc.getLong("quantity") ?: 1L)
+                doc.reference.update(
+                    mapOf(
+                        "quantity" to (curQty + quantity).coerceAtMost(999L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val newDocId = "item_${itemDefId}_${UUID.randomUUID().toString().take(6)}"
+                val payload = mapOf(
+                    "userId" to uid,
+                    "itemDefId" to itemDefId,
+                    "name" to name.take(60),
+                    "category" to category,
+                    "rarity" to rarity,
+                    "damage" to damage.coerceIn(0, 500),
+                    "defense" to defense.coerceIn(0, 200),
+                    "bonusHp" to bonusHp.coerceIn(0, 500),
+                    "quantity" to quantity.coerceIn(1, 999),
+                    "equipped" to equipped,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                colRef.document(newDocId).set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, colPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun equipItem(
+        currentInventory: List<InventoryItem>,
+        item: InventoryItem,
+        equip: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        return try {
+            val batch = db.batch()
+            val playerRef = db.collection("players").document(uid)
+            val invCol = playerRef.collection("inventory")
+
+            if (item.category == "WEAPON") {
+                if (equip) {
+                    currentInventory.filter { it.category == "WEAPON" && it.equipped && it.docId != item.docId }.forEach {
+                        batch.update(invCol.document(it.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    batch.update(invCol.document(item.docId), mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                    batch.update(playerRef, mapOf("equippedWeaponId" to item.itemDefId, "updatedAt" to FieldValue.serverTimestamp()))
+                } else {
+                    // Always keep starter pistol equipped if unequipping current weapon
+                    batch.update(invCol.document(item.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    batch.update(playerRef, mapOf("equippedWeaponId" to "rusty_pistol", "updatedAt" to FieldValue.serverTimestamp()))
+                }
+            } else if (item.category == "ARMOR") {
+                if (equip) {
+                    currentInventory.filter { it.category == "ARMOR" && it.equipped && it.docId != item.docId }.forEach {
+                        batch.update(invCol.document(it.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    }
+                    batch.update(invCol.document(item.docId), mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                    batch.update(playerRef, mapOf("equippedArmorId" to item.itemDefId, "updatedAt" to FieldValue.serverTimestamp()))
+                } else {
+                    batch.update(invCol.document(item.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    batch.update(playerRef, mapOf("equippedArmorId" to "", "updatedAt" to FieldValue.serverTimestamp()))
+                }
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$uid/inventory")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun consumeItem(item: InventoryItem): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val docRef = db.collection("players").document(uid).collection("inventory").document(item.docId)
+        return try {
+            if (item.quantity <= 1L) {
+                docRef.delete().await()
+            } else {
+                docRef.update(
+                    mapOf("quantity" to item.quantity - 1L, "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun buyShopItem(
+        currentProfile: PlayerProfile,
+        itemDefId: String,
+        name: String,
+        category: String,
+        rarity: String,
+        damage: Int,
+        defense: Int,
+        bonusHp: Int,
+        price: Int
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        if (currentProfile.coins < price) return Result.failure(IllegalStateException("Недостаточно монет"))
+        return try {
+            db.collection("players").document(uid).update(
+                mapOf(
+                    "coins" to (currentProfile.coins - price),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            addInventoryItem(itemDefId, name, category, rarity, damage, defense, bonusHp, quantity = 1, equipped = false)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun buyUpgrade(profile: PlayerProfile, stat: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val currentTier = when (stat) {
+            "hpUpgrade" -> profile.hpUpgrade.toInt()
+            "speedUpgrade" -> profile.speedUpgrade.toInt()
+            "damageUpgrade" -> profile.damageUpgrade.toInt()
+            "defenseUpgrade" -> profile.defenseUpgrade.toInt()
+            else -> return Result.failure(IllegalArgumentException("Неизвестный параметр"))
+        }
+        if (currentTier >= 10) return Result.failure(IllegalStateException("Максимальный уровень"))
+        val cost = GameCatalog.upgradeCost(currentTier)
+        if (profile.coins < cost) return Result.failure(IllegalStateException("Недостаточно монет"))
+        return try {
+            db.collection("players").document(uid).update(
+                mapOf(
+                    "coins" to (profile.coins - cost),
+                    stat to (currentTier + 1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantGameplayReward(
+        profile: PlayerProfile,
+        coinDelta: Int,
+        xpDelta: Int,
+        killsDelta: Int = 0,
+        bossKillsDelta: Int = 0,
+        chestsDelta: Int = 0
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val boundedCoins = coinDelta.coerceIn(0, 500)
+        val newXp = profile.xp + xpDelta
+        val newLevel = (1L + newXp / 200L).coerceAtMost(999L)
+        return try {
+            db.collection("players").document(uid).update(
+                mapOf(
+                    "coins" to (profile.coins + boundedCoins),
+                    "xp" to newXp,
+                    "level" to newLevel,
+                    "totalKills" to (profile.totalKills + killsDelta),
+                    "bossKills" to (profile.bossKills + bossKillsDelta),
+                    "chestsOpened" to (profile.chestsOpened + chestsDelta),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
+            Result.failure(e)
+        }
+    }
+
+    // --- REAL-TIME MULTIPLAYER ROOM SYNC ---
+    suspend fun ensureRoomInitialized(mapId: String): Result<Unit> {
+        val mapDef = GameCatalog.mapById(mapId)
+        return try {
+            val roomRef = db.collection("rooms").document(mapId)
+            val chestsRef = roomRef.collection("chests")
+            val existingChests = chestsRef.whereEqualTo("mapId", mapId).get().await()
+            if (existingChests.isEmpty) {
+                val batch = db.batch()
+                mapDef.chestSpawns.forEach { spawn ->
+                    batch.set(
+                        chestsRef.document(spawn.id),
+                        mapOf(
+                            "mapId" to mapId,
+                            "x" to spawn.x.toDouble(),
+                            "y" to spawn.y.toDouble(),
+                            "tier" to spawn.tier,
+                            "opened" to false,
+                            "openedBy" to "",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            val bossRef = roomRef.collection("boss").document("main")
+            val bossSnap = bossRef.get().await()
+            if (!bossSnap.exists()) {
+                bossRef.set(
+                    mapOf(
+                        "mapId" to mapId,
+                        "bossType" to mapDef.bossType,
+                        "name" to mapDef.bossName,
+                        "x" to mapDef.bossSpawnX.toDouble(),
+                        "y" to mapDef.bossSpawnY.toDouble(),
+                        "hp" to mapDef.bossMaxHp.toLong(),
+                        "maxHp" to mapDef.bossMaxHp.toLong(),
+                        "phase" to 1L,
+                        "ability" to "IDLE",
+                        "alive" to true,
+                        "lastAttackerUid" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "rooms/$mapId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetRoomChestsAndBoss(mapId: String): Result<Unit> {
+        val mapDef = GameCatalog.mapById(mapId)
+        return try {
+            val roomRef = db.collection("rooms").document(mapId)
+            val batch = db.batch()
+            mapDef.chestSpawns.forEach { spawn ->
+                batch.update(
+                    roomRef.collection("chests").document(spawn.id),
+                    mapOf(
+                        "opened" to false,
+                        "openedBy" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.update(
+                roomRef.collection("boss").document("main"),
+                mapOf(
+                    "x" to mapDef.bossSpawnX.toDouble(),
+                    "y" to mapDef.bossSpawnY.toDouble(),
+                    "hp" to mapDef.bossMaxHp.toLong(),
+                    "phase" to 1L,
+                    "ability" to "IDLE",
+                    "alive" to true,
+                    "lastAttackerUid" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "rooms/$mapId")
+            Result.failure(e)
+        }
+    }
+
+    fun observeRoomPlayers(mapId: String): Flow<List<RoomPlayer>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$mapId/players"
+        emitAll(
+            db.collection("rooms").document(mapId).collection("players")
+                .whereEqualTo("mapId", mapId)
+                .snapshots()
+                .map { snap -> snap.toObjects(RoomPlayer::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeRoomChests(mapId: String): Flow<List<RoomChest>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$mapId/chests"
+        emitAll(
+            db.collection("rooms").document(mapId).collection("chests")
+                .whereEqualTo("mapId", mapId)
+                .snapshots()
+                .map { snap -> snap.toObjects(RoomChest::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeRoomBoss(mapId: String): Flow<RoomBoss?> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$mapId/boss/main"
+        emitAll(
+            db.collection("rooms").document(mapId).collection("boss").document("main")
+                .snapshots()
+                .map { snap -> snap.toObject(RoomBoss::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    fun observeRoomEvents(mapId: String): Flow<List<RoomEvent>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$mapId/events"
+        emitAll(
+            db.collection("rooms").document(mapId).collection("events")
+                .whereEqualTo("mapId", mapId)
+                .limit(25)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(RoomEvent::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun syncPlayerPresence(
+        mapId: String,
+        profile: PlayerProfile,
+        x: Float,
+        y: Float,
+        aimAngle: Float,
+        hp: Int,
+        maxHp: Int,
+        armor: Int,
+        maxArmor: Int,
+        shooting: Boolean,
+        alive: Boolean,
+        sessionKills: Int
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val docRef = db.collection("rooms").document(mapId).collection("players").document(uid)
+        val payload = mapOf(
+            "userId" to uid,
+            "mapId" to mapId,
+            "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+            "x" to x.toDouble().coerceIn(0.0, 4000.0),
+            "y" to y.toDouble().coerceIn(0.0, 4000.0),
+            "aimAngle" to aimAngle.toDouble().coerceIn(-10.0, 10.0),
+            "hp" to hp.coerceIn(0, 2000).toLong(),
+            "maxHp" to maxHp.coerceIn(1, 2000).toLong(),
+            "armor" to armor.coerceIn(0, 1000).toLong(),
+            "maxArmor" to maxArmor.coerceIn(0, 1000).toLong(),
+            "weaponId" to profile.equippedWeaponId,
+            "skinColor" to profile.skinColor,
+            "hairStyle" to profile.hairStyle.toLong(),
+            "hairColor" to profile.hairColor,
+            "outfitColor" to profile.outfitColor,
+            "shooting" to shooting,
+            "alive" to alive,
+            "level" to profile.level,
+            "kills" to sessionKills.toLong(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removePlayerPresence(mapId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            db.collection("rooms").document(mapId).collection("players").document(uid).delete().await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Safe cleanup during disconnect
+        }
+    }
+
+    suspend fun openRoomChest(mapId: String, chestId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val ref = db.collection("rooms").document(mapId).collection("chests").document(chestId)
+        return try {
+            ref.update(
+                mapOf(
+                    "opened" to true,
+                    "openedBy" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncBossState(
+        mapId: String,
+        x: Float,
+        y: Float,
+        hp: Int,
+        phase: Int,
+        ability: String,
+        alive: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val ref = db.collection("rooms").document(mapId).collection("boss").document("main")
+        return try {
+            ref.update(
+                mapOf(
+                    "x" to x.toDouble().coerceIn(0.0, 4000.0),
+                    "y" to y.toDouble().coerceIn(0.0, 4000.0),
+                    "hp" to hp.coerceIn(0, 10000).toLong(),
+                    "phase" to phase.coerceIn(1, 3).toLong(),
+                    "ability" to ability,
+                    "alive" to alive,
+                    "lastAttackerUid" to uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun postRoomEvent(
+        mapId: String,
+        nickname: String,
+        eventType: String,
+        x: Float,
+        y: Float,
+        angle: Float,
+        weaponId: String,
+        message: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val id = "ev_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+        val ref = db.collection("rooms").document(mapId).collection("events").document(id)
+        return try {
+            ref.set(
+                mapOf(
+                    "mapId" to mapId,
+                    "userId" to uid,
+                    "nickname" to nickname.take(20).ifBlank { "Боец" },
+                    "eventType" to eventType,
+                    "x" to x.toDouble().coerceIn(0.0, 4000.0),
+                    "y" to y.toDouble().coerceIn(0.0, 4000.0),
+                    "angle" to angle.toDouble().coerceIn(-10.0, 10.0),
+                    "weaponId" to weaponId.take(64),
+                    "message" to message.take(140),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    // --- ADMIN PANEL OPERATIONS (SERVER-VERIFIED VIA firestore.rules) ---
+    suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
+        return try {
+            val snap = db.collection("players").get().await()
+            val list = snap.toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.coins }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "players")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminFetchPrivateInfo(targetUserId: String): PlayerPrivateInfo? {
+        return try {
+            db.collection("players").document(targetUserId)
+                .collection("private").document("account")
+                .get().await()
+                .toObject(PlayerPrivateInfo::class.java, ServerTimestampBehavior.ESTIMATE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun adminFetchPlayerInventory(targetUserId: String): List<InventoryItem> {
+        return try {
+            db.collection("players").document(targetUserId)
+                .collection("inventory")
+                .get().await()
+                .toObjects(InventoryItem::class.java, ServerTimestampBehavior.ESTIMATE)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun adminFetchAuditLogs(): Result<List<AdminAuditLog>> {
+        return try {
+            val snap = db.collection("admin_logs").limit(50).get().await()
+            val logs = snap.toObjects(AdminAuditLog::class.java, ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            Result.success(logs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "admin_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminAdjustCoins(
+        target: PlayerProfile,
+        delta: Long,
+        reason: String
+    ): Result<Long> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val newCoins = (target.coins + delta).coerceIn(0L, 10_000_000L)
+        val actualDelta = newCoins - target.coins
+        return try {
+            val targetRef = db.collection("players").document(target.userId)
+            targetRef.update(
+                mapOf(
+                    "coins" to newCoins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            db.collection("admin_logs").document(logId).set(
+                mapOf(
+                    "adminUid" to adminUid,
+                    "targetUserId" to target.userId,
+                    "targetNickname" to target.nickname.take(30),
+                    "deltaCoins" to actualDelta,
+                    "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(newCoins)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/${target.userId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetBanned(target: PlayerProfile, banned: Boolean): Result<Unit> {
+        return try {
+            db.collection("players").document(target.userId).update(
+                mapOf(
+                    "banned" to banned,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/${target.userId}")
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        const val BOOTSTRAP_ADMIN_EMAIL = "ognenuidrakon@gmail.com"
+    }
+}

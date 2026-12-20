@@ -1,0 +1,6 @@
+{
+  "name": "PixelStrike",
+  "description": "Онлайн 2D пиксельный шутер с видом сверху: настройка персонажа, мультиплеер в реальном времени, боссы, сундуки, инвентарь, магазин и админ-панель.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

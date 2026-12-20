@@ -1,0 +1,454 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.AdminAuditLog
+import com.example.data.model.GameCatalog
+import com.example.data.model.InventoryItem
+import com.example.data.model.PlayerPrivateInfo
+import com.example.data.model.PlayerProfile
+import com.example.data.model.RoomBoss
+import com.example.data.model.RoomChest
+import com.example.data.model.RoomEvent
+import com.example.data.model.RoomPlayer
+import com.example.data.remote.GameRepository
+import com.example.game.GameCallbacks
+import com.example.game.GameEngine
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+    CREATOR,
+    PLAY,
+    MAPS,
+    INVENTORY,
+    SHOP,
+    ADMIN
+}
+
+data class AdminPlayerDetails(
+    val profile: PlayerProfile,
+    val privateInfo: PlayerPrivateInfo?,
+    val inventory: List<InventoryItem>
+)
+
+class GameViewModel(
+    private val repository: GameRepository,
+    val currentUserId: String,
+    private val userDisplayName: String
+) : ViewModel() {
+
+    private val _currentScreen = MutableStateFlow(AppScreen.PLAY)
+    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _selectedMapId = MutableStateFlow("ruins")
+    val selectedMapId: StateFlow<String> = _selectedMapId.asStateFlow()
+
+    private val _isAdmin = MutableStateFlow(false)
+    val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _isInitializing = MutableStateFlow(true)
+    val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _adminPlayers = MutableStateFlow<List<PlayerProfile>>(emptyList())
+    val adminPlayers: StateFlow<List<PlayerProfile>> = _adminPlayers.asStateFlow()
+
+    private val _adminLogs = MutableStateFlow<List<AdminAuditLog>>(emptyList())
+    val adminLogs: StateFlow<List<AdminAuditLog>> = _adminLogs.asStateFlow()
+
+    private val _adminLoading = MutableStateFlow(false)
+    val adminLoading: StateFlow<Boolean> = _adminLoading.asStateFlow()
+
+    private val _inspectedPlayer = MutableStateFlow<AdminPlayerDetails?>(null)
+    val inspectedPlayer: StateFlow<AdminPlayerDetails?> = _inspectedPlayer.asStateFlow()
+
+    private val _cameraZoom = MutableStateFlow(0.95f)
+    val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
+
+    private val _explorationMap = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val explorationMap: StateFlow<Map<String, Int>> = _explorationMap.asStateFlow()
+
+    val profileState: StateFlow<PlayerProfile?> = repository.observePlayerProfile(currentUserId)
+        .catch { error ->
+            unwrapAndLog(error, "Не удалось загрузить профиль")
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val inventoryState: StateFlow<List<InventoryItem>> = repository.observeInventory(currentUserId)
+        .catch { error ->
+            unwrapAndLog(error, "Не удалось загрузить инвентарь")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val roomPlayersState: StateFlow<List<RoomPlayer>> = _selectedMapId
+        .flatMapLatest { mapId -> repository.observeRoomPlayers(mapId) }
+        .catch { error ->
+            unwrapAndLog(error, "Ошибка синхронизации игроков")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val roomChestsState: StateFlow<List<RoomChest>> = _selectedMapId
+        .flatMapLatest { mapId -> repository.observeRoomChests(mapId) }
+        .catch { error ->
+            unwrapAndLog(error, "Ошибка синхронизации сундуков")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val roomBossState: StateFlow<RoomBoss?> = _selectedMapId
+        .flatMapLatest { mapId -> repository.observeRoomBoss(mapId) }
+        .catch { error ->
+            unwrapAndLog(error, "Ошибка синхронизации босса")
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val roomEventsState: StateFlow<List<RoomEvent>> = _selectedMapId
+        .flatMapLatest { mapId -> repository.observeRoomEvents(mapId) }
+        .catch { error ->
+            unwrapAndLog(error, "Ошибка ленты событий")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val gameEngine: GameEngine = GameEngine(
+        GameCallbacks(
+            onEnemyKilled = { coins, xp, _, _ ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.grantGameplayReward(p, coins, xp, killsDelta = 1)
+                    updateExplorationProgress()
+                }
+            },
+            onBossKilled = { bossName, coins, xp, x, y ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.grantGameplayReward(p, coins, xp, bossKillsDelta = 1)
+                    repository.syncBossState(_selectedMapId.value, x, y, 0, 3, "IDLE", false)
+                    repository.postRoomEvent(
+                        _selectedMapId.value, p.nickname, "BOSS_KILL", x, y, 0f,
+                        p.equippedWeaponId, "${p.nickname} поверг босса «$bossName»! +${coins}🪙"
+                    )
+                    showMessage("БОСС ПОВЕРЖЕН! +$coins монет")
+                }
+            },
+            onChestOpened = { loot ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.openRoomChest(_selectedMapId.value, loot.chestId)
+                    repository.grantGameplayReward(p, loot.coins, loot.xp, chestsDelta = 1)
+                    if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
+                        repository.addInventoryItem(
+                            itemDefId = loot.itemDefId,
+                            name = loot.itemName,
+                            category = loot.itemCategory,
+                            rarity = loot.itemRarity,
+                            damage = loot.itemDamage,
+                            defense = loot.itemDefense,
+                            bonusHp = loot.itemBonusHp
+                        )
+                    }
+                    repository.postRoomEvent(
+                        _selectedMapId.value, p.nickname, "CHEST",
+                        gameEngine.playerX, gameEngine.playerY, 0f, p.equippedWeaponId,
+                        "${p.nickname} открыл сундук: ${loot.summary}"
+                    )
+                    showMessage("Сундук: ${loot.summary}")
+                }
+            },
+            onPlayerShot = { x, y, angle, weaponId ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.postRoomEvent(_selectedMapId.value, p.nickname, "SHOT", x, y, angle, weaponId, "")
+                }
+            }
+        )
+    )
+
+    private var presenceJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val defaultNick = userDisplayName.ifBlank { "Боец" }.take(18)
+            val initRes = repository.ensurePlayerExists(defaultNick)
+            val isNewAccount = initRes.getOrNull() == true
+            if (initRes.isFailure) {
+                showMessage("Ошибка создания профиля: ${initRes.exceptionOrNull()?.localizedMessage}")
+            }
+            _isAdmin.value = repository.checkAdminAccess()
+            repository.ensureRoomInitialized(_selectedMapId.value)
+            val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
+            gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), initialProfile)
+            _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.PLAY
+            _isInitializing.value = false
+        }
+    }
+
+    private fun unwrapAndLog(error: Throwable, fallbackMsg: String) {
+        val fsError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (fsError == null && error is CancellationException) throw error
+        showMessage(fsError?.localizedMessage ?: fallbackMsg)
+    }
+
+    fun showMessage(msg: String) {
+        _feedbackMessage.value = msg
+    }
+
+    fun clearMessage() {
+        _feedbackMessage.value = null
+    }
+
+    fun navigateTo(screen: AppScreen) {
+        _currentScreen.value = screen
+        if (screen == AppScreen.ADMIN && _isAdmin.value) {
+            refreshAdminData()
+        }
+    }
+
+    fun setZoom(zoom: Float) {
+        _cameraZoom.value = zoom.coerceIn(0.32f, 1.45f)
+    }
+
+    fun updateExplorationProgress() {
+        val pct = gameEngine.explorationPercent()
+        _explorationMap.value = _explorationMap.value.toMutableMap().apply {
+            put(_selectedMapId.value, pct)
+        }
+    }
+
+    fun switchMap(mapId: String) {
+        val oldMap = _selectedMapId.value
+        val mapDef = GameCatalog.mapById(mapId)
+        val profile = profileState.value ?: PlayerProfile(userId = currentUserId)
+        viewModelScope.launch {
+            if (oldMap != mapId) repository.removePlayerPresence(oldMap)
+            _selectedMapId.value = mapId
+            repository.ensureRoomInitialized(mapId)
+            gameEngine.loadMap(mapDef, profile)
+            updateExplorationProgress()
+            repository.postRoomEvent(mapId, profile.nickname, "JOIN", mapDef.playerSpawnX, mapDef.playerSpawnY, 0f, profile.equippedWeaponId, "${profile.nickname} вошёл на карту")
+            _currentScreen.value = AppScreen.PLAY
+        }
+    }
+
+    fun resetCurrentRoom() {
+        val mapId = _selectedMapId.value
+        viewModelScope.launch {
+            val res = repository.resetRoomChestsAndBoss(mapId)
+            if (res.isSuccess) {
+                val p = profileState.value ?: PlayerProfile(userId = currentUserId)
+                gameEngine.loadMap(GameCatalog.mapById(mapId), p)
+                showMessage("Карта обновлена: сундуки и босс снова активны!")
+            } else {
+                showMessage("Не удалось обновить карту")
+            }
+        }
+    }
+
+    fun saveAppearanceAndPlay(
+        nickname: String,
+        skinColor: String,
+        hairStyle: Int,
+        hairColor: String,
+        outfitColor: String
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveAppearance(nickname, skinColor, hairStyle, hairColor, outfitColor)
+            if (res.isSuccess) {
+                showMessage("Персонаж сохранён!")
+                _currentScreen.value = AppScreen.PLAY
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка сохранения")
+            }
+        }
+    }
+
+    fun equipOrUnequip(item: InventoryItem, equip: Boolean) {
+        viewModelScope.launch {
+            val res = repository.equipItem(inventoryState.value, item, equip)
+            if (res.isSuccess) {
+                showMessage(if (equip) "Экипировано: ${item.name}" else "Снято: ${item.name}")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка экипировки")
+            }
+        }
+    }
+
+    fun useConsumable(item: InventoryItem) {
+        if (item.category != "CONSUMABLE") return
+        viewModelScope.launch {
+            val res = repository.consumeItem(item)
+            if (res.isSuccess) {
+                val def = GameCatalog.consumableById(item.itemDefId)
+                val addHp = def?.healHp ?: item.bonusHp.toInt()
+                val addArmor = def?.healArmor ?: item.defense.toInt()
+                gameEngine.healPlayer(addHp, addArmor)
+                showMessage("Использовано: ${item.name}")
+            }
+        }
+    }
+
+    fun useQuickMedkit() {
+        val med = inventoryState.value.firstOrNull { it.itemDefId == "medkit_s" && it.quantity > 0 }
+        if (med != null) {
+            useConsumable(med)
+        } else {
+            showMessage("Нет аптечек — купите в магазине!")
+        }
+    }
+
+    fun buyWeapon(weaponId: String) {
+        val p = profileState.value ?: return
+        val w = GameCatalog.weaponById(weaponId)
+        viewModelScope.launch {
+            val res = repository.buyShopItem(p, w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price)
+            if (res.isSuccess) showMessage("Куплено: ${w.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+        }
+    }
+
+    fun buyArmor(armorId: String) {
+        val p = profileState.value ?: return
+        val a = GameCatalog.armorById(armorId) ?: return
+        viewModelScope.launch {
+            val res = repository.buyShopItem(p, a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price)
+            if (res.isSuccess) showMessage("Куплено: ${a.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+        }
+    }
+
+    fun buyConsumable(consumableId: String) {
+        val p = profileState.value ?: return
+        val c = GameCatalog.consumableById(consumableId) ?: return
+        viewModelScope.launch {
+            val res = repository.buyShopItem(p, c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price)
+            if (res.isSuccess) showMessage("Куплено: ${c.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+        }
+    }
+
+    fun upgradeStat(statKey: String, labelRu: String) {
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            val res = repository.buyUpgrade(p, statKey)
+            if (res.isSuccess) showMessage("Улучшено: $labelRu +1!")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не хватает монет")
+        }
+    }
+
+    fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
+        val p = profileState.value ?: return
+        if (presenceJob?.isActive == true) return
+        val mapId = _selectedMapId.value
+        presenceJob = viewModelScope.launch {
+            repository.syncPlayerPresence(
+                mapId = mapId,
+                profile = p,
+                x = gameEngine.playerX,
+                y = gameEngine.playerY,
+                aimAngle = gameEngine.aimAngle,
+                hp = gameEngine.hp,
+                maxHp = gameEngine.maxHp,
+                armor = gameEngine.armor,
+                maxArmor = gameEngine.maxArmor,
+                shooting = shooting,
+                alive = gameEngine.alive,
+                sessionKills = gameEngine.sessionKills
+            )
+            if (syncBoss) {
+                repository.syncBossState(
+                    mapId = mapId,
+                    x = gameEngine.boss.x,
+                    y = gameEngine.boss.y,
+                    hp = gameEngine.boss.hp,
+                    phase = gameEngine.boss.phase,
+                    ability = gameEngine.boss.ability,
+                    alive = gameEngine.boss.alive
+                )
+            }
+            updateExplorationProgress()
+        }
+    }
+
+    // --- ADMIN ACTIONS ---
+    fun refreshAdminData() {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            _adminLoading.value = true
+            val pRes = repository.adminFetchAllPlayers()
+            val lRes = repository.adminFetchAuditLogs()
+            if (pRes.isSuccess) _adminPlayers.value = pRes.getOrDefault(emptyList())
+            else showMessage("Доступ отклонён сервером: ${pRes.exceptionOrNull()?.localizedMessage}")
+            if (lRes.isSuccess) _adminLogs.value = lRes.getOrDefault(emptyList())
+            _adminLoading.value = false
+        }
+    }
+
+    fun inspectPlayer(player: PlayerProfile) {
+        viewModelScope.launch {
+            val priv = repository.adminFetchPrivateInfo(player.userId)
+            val inv = repository.adminFetchPlayerInventory(player.userId)
+            _inspectedPlayer.value = AdminPlayerDetails(player, priv, inv)
+        }
+    }
+
+    fun closeInspector() {
+        _inspectedPlayer.value = null
+    }
+
+    fun adminChangeCoins(target: PlayerProfile, delta: Long, reason: String) {
+        viewModelScope.launch {
+            val res = repository.adminAdjustCoins(target, delta, reason)
+            if (res.isSuccess) {
+                val updatedCoins = res.getOrDefault(target.coins)
+                showMessage("Баланс ${target.nickname}: $updatedCoins🪙")
+                _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                    it.copy(profile = it.profile.copy(coins = updatedCoins))
+                }
+                refreshAdminData()
+            } else {
+                showMessage("Ошибка прав администратора: ${res.exceptionOrNull()?.localizedMessage}")
+            }
+        }
+    }
+
+    fun adminToggleBan(target: PlayerProfile) {
+        viewModelScope.launch {
+            val newBanned = !target.banned
+            val res = repository.adminSetBanned(target, newBanned)
+            if (res.isSuccess) {
+                showMessage(if (newBanned) "${target.nickname} заблокирован" else "${target.nickname} разблокирован")
+                _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                    it.copy(profile = it.profile.copy(banned = newBanned))
+                }
+                refreshAdminData()
+            } else {
+                showMessage("Ошибка изменения статуса")
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+    }
+}

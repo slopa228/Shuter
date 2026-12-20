@@ -1,0 +1,387 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidMapId(mapId) {
+      return mapId in ['ruins', 'cyber_city', 'lava_core'];
+    }
+    function isValidHex(color) {
+      return color is string && color.size() >= 4 && color.size() <= 9 && color.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'ognenuidrakon@gmail.com' &&
+         request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidPlayerProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20 &&
+        isValidHex(data.skinColor) &&
+        data.hairStyle is int && data.hairStyle >= 0 && data.hairStyle <= 5 &&
+        isValidHex(data.hairColor) &&
+        isValidHex(data.outfitColor) &&
+        data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+        data.level is int && data.level >= 1 && data.level <= 999 &&
+        data.xp is int && data.xp >= 0 && data.xp <= 100000000 &&
+        data.hpUpgrade is int && data.hpUpgrade >= 0 && data.hpUpgrade <= 10 &&
+        data.speedUpgrade is int && data.speedUpgrade >= 0 && data.speedUpgrade <= 10 &&
+        data.damageUpgrade is int && data.damageUpgrade >= 0 && data.damageUpgrade <= 10 &&
+        data.defenseUpgrade is int && data.defenseUpgrade >= 0 && data.defenseUpgrade <= 10 &&
+        data.equippedWeaponId is string && data.equippedWeaponId.size() >= 1 && data.equippedWeaponId.size() <= 64 &&
+        data.equippedArmorId is string && data.equippedArmorId.size() <= 64 &&
+        data.totalKills is int && data.totalKills >= 0 &&
+        data.bossKills is int && data.bossKills >= 0 &&
+        data.chestsOpened is int && data.chestsOpened >= 0 &&
+        data.role in ['player', 'admin'] &&
+        data.banned is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPrivateInfo(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 120)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.lastLoginAt);
+    }
+
+    function isValidInventoryItem(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.itemDefId is string && data.itemDefId.size() >= 1 && data.itemDefId.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.category in ['WEAPON', 'ARMOR', 'CONSUMABLE'] &&
+        data.rarity in ['COMMON', 'RARE', 'EPIC', 'LEGENDARY'] &&
+        data.damage is int && data.damage >= 0 && data.damage <= 500 &&
+        data.defense is int && data.defense >= 0 && data.defense <= 200 &&
+        data.bonusHp is int && data.bonusHp >= 0 && data.bonusHp <= 500 &&
+        data.quantity is int && data.quantity >= 0 && data.quantity <= 999 &&
+        data.equipped is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomPlayer(data, mapId) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.mapId == mapId && isValidMapId(mapId) &&
+        data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20 &&
+        data.x is number && data.x >= 0 && data.x <= 4000 &&
+        data.y is number && data.y >= 0 && data.y <= 4000 &&
+        data.aimAngle is number && data.aimAngle >= -10 && data.aimAngle <= 10 &&
+        data.hp is int && data.hp >= 0 && data.hp <= 2000 &&
+        data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 2000 &&
+        data.armor is int && data.armor >= 0 && data.armor <= 1000 &&
+        data.maxArmor is int && data.maxArmor >= 0 && data.maxArmor <= 1000 &&
+        data.weaponId is string && data.weaponId.size() >= 1 && data.weaponId.size() <= 64 &&
+        isValidHex(data.skinColor) &&
+        data.hairStyle is int && data.hairStyle >= 0 && data.hairStyle <= 5 &&
+        isValidHex(data.hairColor) &&
+        isValidHex(data.outfitColor) &&
+        data.shooting is bool &&
+        data.alive is bool &&
+        data.level is int && data.level >= 1 && data.level <= 999 &&
+        data.kills is int && data.kills >= 0 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomChest(data, mapId) {
+      return data.mapId == mapId && isValidMapId(mapId) &&
+        data.x is number && data.x >= 0 && data.x <= 4000 &&
+        data.y is number && data.y >= 0 && data.y <= 4000 &&
+        data.tier in ['WOOD', 'SILVER', 'GOLD'] &&
+        data.opened is bool &&
+        data.openedBy is string && data.openedBy.size() <= 128 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomBoss(data, mapId) {
+      return data.mapId == mapId && isValidMapId(mapId) &&
+        data.bossType is string && data.bossType.size() >= 1 && data.bossType.size() <= 40 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 48 &&
+        data.x is number && data.x >= 0 && data.x <= 4000 &&
+        data.y is number && data.y >= 0 && data.y <= 4000 &&
+        data.hp is int && data.hp >= 0 && data.hp <= 10000 &&
+        data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 10000 &&
+        data.phase is int && data.phase >= 1 && data.phase <= 3 &&
+        data.ability in ['IDLE', 'CHARGE', 'BARRAGE', 'NOVA', 'SUMMON'] &&
+        data.alive is bool &&
+        data.lastAttackerUid is string && data.lastAttackerUid.size() <= 128 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomEvent(data, mapId) {
+      return data.mapId == mapId && isValidMapId(mapId) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20 &&
+        data.eventType in ['SHOT', 'CHEST', 'BOSS_KILL', 'JOIN', 'KILL'] &&
+        data.x is number && data.x >= 0 && data.x <= 4000 &&
+        data.y is number && data.y >= 0 && data.y <= 4000 &&
+        data.angle is number && data.angle >= -10 && data.angle <= 10 &&
+        data.weaponId is string && data.weaponId.size() <= 64 &&
+        data.message is string && data.message.size() <= 140 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidAdminAuditLog(data) {
+      return data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+        data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
+        data.targetNickname is string && data.targetNickname.size() <= 30 &&
+        data.deltaCoins is int && data.deltaCoins >= -1000000 && data.deltaCoins <= 1000000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- COLLECTIONS ---
+
+    // Admins registry (server-verified RBAC)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) && isAdmin() &&
+        incoming().keys().hasAll(['grantedBy', 'createdAt']) &&
+        incoming().keys().hasOnly(['grantedBy', 'createdAt']) &&
+        incoming().grantedBy == request.auth.uid &&
+        isValidTimestamp(incoming().createdAt);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admin audit logs (admin only)
+    match /admin_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin() &&
+        incoming().keys().hasAll(['adminUid', 'targetUserId', 'targetNickname', 'deltaCoins', 'reason', 'createdAt']) &&
+        incoming().keys().hasOnly(['adminUid', 'targetUserId', 'targetNickname', 'deltaCoins', 'reason', 'createdAt']) &&
+        incoming().adminUid == request.auth.uid &&
+        isValidAdminAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    // Persistent player game profiles (no PII stored here)
+    match /players/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll([
+          'userId', 'nickname', 'skinColor', 'hairStyle', 'hairColor', 'outfitColor',
+          'coins', 'level', 'xp', 'hpUpgrade', 'speedUpgrade', 'damageUpgrade', 'defenseUpgrade',
+          'equippedWeaponId', 'equippedArmorId', 'totalKills', 'bossKills', 'chestsOpened',
+          'role', 'banned', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'nickname', 'skinColor', 'hairStyle', 'hairColor', 'outfitColor',
+          'coins', 'level', 'xp', 'hpUpgrade', 'speedUpgrade', 'damageUpgrade', 'defenseUpgrade',
+          'equippedWeaponId', 'equippedArmorId', 'totalKills', 'bossKills', 'chestsOpened',
+          'role', 'banned', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().userId == request.auth.uid &&
+        incoming().coins == 250 &&
+        incoming().level == 1 &&
+        incoming().xp == 0 &&
+        incoming().hpUpgrade == 0 &&
+        incoming().speedUpgrade == 0 &&
+        incoming().damageUpgrade == 0 &&
+        incoming().defenseUpgrade == 0 &&
+        incoming().totalKills == 0 &&
+        incoming().bossKills == 0 &&
+        incoming().chestsOpened == 0 &&
+        incoming().role == 'player' &&
+        incoming().banned == false &&
+        isValidPlayerProfile(incoming());
+
+      allow update: if isValidId(userId) && isSignedIn() && isValidPlayerProfile(incoming()) && (
+        (isAdmin() &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'role', 'banned', 'updatedAt'])
+        ) ||
+        (isOwner(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().role == existing().role &&
+          incoming().banned == existing().banned &&
+          existing().banned == false &&
+          (
+            // Action: Customize character appearance
+            incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'skinColor', 'hairStyle', 'hairColor', 'outfitColor', 'updatedAt']) ||
+            // Action: Equip/swap weapon or armor
+            incoming().diff(existing()).affectedKeys().hasOnly(['equippedWeaponId', 'equippedArmorId', 'updatedAt']) ||
+            // Action: Gameplay reward / shop purchase / stat upgrade (bounded +500 max gain per update)
+            (incoming().coins <= existing().coins + 500 &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'coins', 'level', 'xp', 'hpUpgrade', 'speedUpgrade', 'damageUpgrade', 'defenseUpgrade',
+                'equippedWeaponId', 'equippedArmorId', 'totalKills', 'bossKills', 'chestsOpened', 'updatedAt'
+              ]))
+          )
+        )
+      );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isAdmin();
+        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          incoming().keys().hasAll(['userId', 'createdAt', 'lastLoginAt']) &&
+          incoming().keys().hasOnly(['userId', 'email', 'createdAt', 'lastLoginAt']) &&
+          incoming().userId == request.auth.uid &&
+          isValidPrivateInfo(incoming());
+        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidPrivateInfo(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'lastLoginAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+
+      // Player inventory subcollection
+      match /inventory/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(itemId) && isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'itemDefId', 'name', 'category', 'rarity',
+            'damage', 'defense', 'bonusHp', 'quantity', 'equipped', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'itemDefId', 'name', 'category', 'rarity',
+            'damage', 'defense', 'bonusHp', 'quantity', 'equipped', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidInventoryItem(incoming());
+        allow update: if isValidId(userId) && isValidId(itemId) && isOwner(userId) &&
+          isValidInventoryItem(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().itemDefId == existing().itemDefId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'equipped', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+    }
+
+    // --- REAL-TIME MULTIPLAYER MAP ROOMS ---
+    match /rooms/{mapId} {
+      // Live players inside a map room (zero PII)
+      match /players/{userId} {
+        allow get: if isSignedIn() && isValidMapId(mapId) && isValidId(userId);
+        allow list: if isSignedIn() && isValidMapId(mapId) && resource.data.mapId == mapId;
+        allow create: if isValidMapId(mapId) && isValidId(userId) && isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'mapId', 'nickname', 'x', 'y', 'aimAngle', 'hp', 'maxHp',
+            'armor', 'maxArmor', 'weaponId', 'skinColor', 'hairStyle', 'hairColor',
+            'outfitColor', 'shooting', 'alive', 'level', 'kills', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'mapId', 'nickname', 'x', 'y', 'aimAngle', 'hp', 'maxHp',
+            'armor', 'maxArmor', 'weaponId', 'skinColor', 'hairStyle', 'hairColor',
+            'outfitColor', 'shooting', 'alive', 'level', 'kills', 'updatedAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidRoomPlayer(incoming(), mapId);
+        allow update: if isValidMapId(mapId) && isValidId(userId) && isOwner(userId) &&
+          isValidRoomPlayer(incoming(), mapId) &&
+          incoming().userId == existing().userId &&
+          incoming().mapId == existing().mapId &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'nickname', 'x', 'y', 'aimAngle', 'hp', 'maxHp', 'armor', 'maxArmor',
+            'weaponId', 'skinColor', 'hairStyle', 'hairColor', 'outfitColor',
+            'shooting', 'alive', 'level', 'kills', 'updatedAt'
+          ]);
+        allow delete: if isValidMapId(mapId) && isValidId(userId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Synchronized chests on a map
+      match /chests/{chestId} {
+        allow get: if isSignedIn() && isValidMapId(mapId) && isValidId(chestId);
+        allow list: if isSignedIn() && isValidMapId(mapId) && resource.data.mapId == mapId;
+        allow create: if isSignedIn() && isValidMapId(mapId) && isValidId(chestId) &&
+          incoming().keys().hasAll(['mapId', 'x', 'y', 'tier', 'opened', 'openedBy', 'updatedAt']) &&
+          incoming().keys().hasOnly(['mapId', 'x', 'y', 'tier', 'opened', 'openedBy', 'updatedAt']) &&
+          isValidRoomChest(incoming(), mapId);
+        allow update: if isSignedIn() && isValidMapId(mapId) && isValidId(chestId) &&
+          isValidRoomChest(incoming(), mapId) &&
+          incoming().mapId == existing().mapId &&
+          (
+            // Action: Open chest
+            (existing().opened == false && incoming().opened == true && incoming().openedBy == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['opened', 'openedBy', 'updatedAt'])) ||
+            // Action: Respawn chest
+            (existing().opened == true && incoming().opened == false && incoming().openedBy == '' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['opened', 'openedBy', 'updatedAt'])) ||
+            isAdmin()
+          );
+        allow delete: if isAdmin();
+      }
+
+      // Synchronized co-op boss state
+      match /boss/{bossId} {
+        allow get: if isSignedIn() && isValidMapId(mapId) && isValidId(bossId);
+        allow list: if isSignedIn() && isValidMapId(mapId) && resource.data.mapId == mapId;
+        allow create: if isSignedIn() && isValidMapId(mapId) && isValidId(bossId) &&
+          incoming().keys().hasAll([
+            'mapId', 'bossType', 'name', 'x', 'y', 'hp', 'maxHp',
+            'phase', 'ability', 'alive', 'lastAttackerUid', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'mapId', 'bossType', 'name', 'x', 'y', 'hp', 'maxHp',
+            'phase', 'ability', 'alive', 'lastAttackerUid', 'updatedAt'
+          ]) &&
+          isValidRoomBoss(incoming(), mapId);
+        allow update: if isSignedIn() && isValidMapId(mapId) && isValidId(bossId) &&
+          isValidRoomBoss(incoming(), mapId) &&
+          incoming().mapId == existing().mapId &&
+          incoming().bossType == existing().bossType &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'x', 'y', 'hp', 'phase', 'ability', 'alive', 'lastAttackerUid', 'updatedAt'
+            ])
+          );
+        allow delete: if isAdmin();
+      }
+
+      // Live combat/loot event feed
+      match /events/{eventId} {
+        allow get: if isSignedIn() && isValidMapId(mapId) && isValidId(eventId);
+        allow list: if isSignedIn() && isValidMapId(mapId) && resource.data.mapId == mapId;
+        allow create: if isSignedIn() && isValidMapId(mapId) && isValidId(eventId) &&
+          incoming().keys().hasAll([
+            'mapId', 'userId', 'nickname', 'eventType', 'x', 'y', 'angle', 'weaponId', 'message', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'mapId', 'userId', 'nickname', 'eventType', 'x', 'y', 'angle', 'weaponId', 'message', 'createdAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidRoomEvent(incoming(), mapId);
+        allow update: if false;
+        allow delete: if isValidMapId(mapId) && isValidId(eventId) && (existing().userId == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}

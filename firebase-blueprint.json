@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "Player Profile",
+      "description": "Persistent player character appearance, stats, upgrades, equipped gear, and coin balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the player." },
+        "nickname": { "type": "string", "description": "Display nickname (2-20 chars)." },
+        "skinColor": { "type": "string", "description": "Hex color for character skin." },
+        "hairStyle": { "type": "integer", "description": "Index of hairstyle (0-5)." },
+        "hairColor": { "type": "string", "description": "Hex color for hair." },
+        "outfitColor": { "type": "string", "description": "Hex color for tactical outfit." },
+        "coins": { "type": "integer", "description": "In-game currency balance." },
+        "level": { "type": "integer", "description": "Player level." },
+        "xp": { "type": "integer", "description": "Experience points." },
+        "hpUpgrade": { "type": "integer", "description": "Health upgrade tier (0-10)." },
+        "speedUpgrade": { "type": "integer", "description": "Movement speed upgrade tier (0-10)." },
+        "damageUpgrade": { "type": "integer", "description": "Weapon damage upgrade tier (0-10)." },
+        "defenseUpgrade": { "type": "integer", "description": "Armor defense upgrade tier (0-10)." },
+        "equippedWeaponId": { "type": "string", "description": "Currently equipped weapon catalog ID." },
+        "equippedArmorId": { "type": "string", "description": "Currently equipped armor catalog ID or empty string." },
+        "totalKills": { "type": "integer", "description": "Lifetime enemy kills." },
+        "bossKills": { "type": "integer", "description": "Lifetime boss defeats." },
+        "chestsOpened": { "type": "integer", "description": "Lifetime chests opened." },
+        "role": { "type": "string", "enum": ["player", "admin"], "description": "Display role; real privileges enforced via server rules." },
+        "banned": { "type": "boolean", "description": "Admin moderation flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation time (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last profile update time (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "nickname",
+        "skinColor",
+        "hairStyle",
+        "hairColor",
+        "outfitColor",
+        "coins",
+        "level",
+        "xp",
+        "hpUpgrade",
+        "speedUpgrade",
+        "damageUpgrade",
+        "defenseUpgrade",
+        "equippedWeaponId",
+        "equippedArmorId",
+        "totalKills",
+        "bossKills",
+        "chestsOpened",
+        "role",
+        "banned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlayerPrivateInfo": {
+      "title": "Player Private Account Info",
+      "description": "Isolated PII document restricted to the account owner and server-verified admins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt", "lastLoginAt"]
+    },
+    "InventoryItem": {
+      "title": "Inventory Item",
+      "description": "An owned weapon, armor, or consumable item stored inside the player's inventory subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemDefId": { "type": "string", "description": "Catalog ID matching weapon/armor definition." },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["WEAPON", "ARMOR", "CONSUMABLE"] },
+        "rarity": { "type": "string", "enum": ["COMMON", "RARE", "EPIC", "LEGENDARY"] },
+        "damage": { "type": "integer" },
+        "defense": { "type": "integer" },
+        "bonusHp": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "equipped": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "itemDefId",
+        "name",
+        "category",
+        "rarity",
+        "damage",
+        "defense",
+        "bonusHp",
+        "quantity",
+        "equipped",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "Live Room Player Presence",
+      "description": "Real-time multiplayer state of a player inside a specific map room (zero PII).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mapId": { "type": "string", "enum": ["ruins", "cyber_city", "lava_core"] },
+        "nickname": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "aimAngle": { "type": "number" },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "armor": { "type": "integer" },
+        "maxArmor": { "type": "integer" },
+        "weaponId": { "type": "string" },
+        "skinColor": { "type": "string" },
+        "hairStyle": { "type": "integer" },
+        "hairColor": { "type": "string" },
+        "outfitColor": { "type": "string" },
+        "shooting": { "type": "boolean" },
+        "alive": { "type": "boolean" },
+        "level": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "mapId",
+        "nickname",
+        "x",
+        "y",
+        "aimAngle",
+        "hp",
+        "maxHp",
+        "armor",
+        "maxArmor",
+        "weaponId",
+        "skinColor",
+        "hairStyle",
+        "hairColor",
+        "outfitColor",
+        "shooting",
+        "alive",
+        "level",
+        "kills",
+        "updatedAt"
+      ]
+    },
+    "RoomChest": {
+      "title": "Room Loot Chest",
+      "description": "Synchronized chest state on a multiplayer map.",
+      "type": "object",
+      "properties": {
+        "mapId": { "type": "string", "enum": ["ruins", "cyber_city", "lava_core"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "tier": { "type": "string", "enum": ["WOOD", "SILVER", "GOLD"] },
+        "opened": { "type": "boolean" },
+        "openedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mapId", "x", "y", "tier", "opened", "openedBy", "updatedAt"]
+    },
+    "RoomBoss": {
+      "title": "Room Boss State",
+      "description": "Synchronized co-op boss state per map.",
+      "type": "object",
+      "properties": {
+        "mapId": { "type": "string", "enum": ["ruins", "cyber_city", "lava_core"] },
+        "bossType": { "type": "string" },
+        "name": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "hp": { "type": "integer" },
+        "maxHp": { "type": "integer" },
+        "phase": { "type": "integer" },
+        "ability": { "type": "string", "enum": ["IDLE", "CHARGE", "BARRAGE", "NOVA", "SUMMON"] },
+        "alive": { "type": "boolean" },
+        "lastAttackerUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "mapId",
+        "bossType",
+        "name",
+        "x",
+        "y",
+        "hp",
+        "maxHp",
+        "phase",
+        "ability",
+        "alive",
+        "lastAttackerUid",
+        "updatedAt"
+      ]
+    },
+    "RoomEvent": {
+      "title": "Room Combat Event",
+      "description": "Synchronized live event (shot, chest loot, boss defeated, player respawn).",
+      "type": "object",
+      "properties": {
+        "mapId": { "type": "string", "enum": ["ruins", "cyber_city", "lava_core"] },
+        "userId": { "type": "string" },
+        "nickname": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["SHOT", "CHEST", "BOSS_KILL", "JOIN", "KILL"] },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "angle": { "type": "number" },
+        "weaponId": { "type": "string" },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mapId", "userId", "nickname", "eventType", "x", "y", "angle", "weaponId", "message", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "Admin Audit Log",
+      "description": "Immutable log of admin coin grants and deductions.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "targetNickname": { "type": "string" },
+        "deltaCoins": { "type": "integer" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "targetUserId", "targetNickname", "deltaCoins", "reason", "createdAt"]
+    },
+    "AdminRoleDoc": {
+      "title": "Admin Role Document",
+      "description": "Trusted server-side registry of administrator UIDs.",
+      "type": "object",
+      "properties": {
+        "grantedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/players/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Persistent player game profile (non-PII)."
+    },
+    "/players/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PlayerPrivateInfo" },
+      "description": "Isolated PII document for player email and login timestamps."
+    },
+    "/players/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Player's persistent inventory items."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRoleDoc" },
+      "description": "Server-verified administrator UIDs."
+    },
+    "/admin_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Admin panel audit trail."
+    },
+    "/rooms/{mapId}/players/{userId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Live multiplayer presence per map."
+    },
+    "/rooms/{mapId}/chests/{chestId}": {
+      "schema": { "$ref": "#/entities/RoomChest" },
+      "description": "Shared loot chests per map."
+    },
+    "/rooms/{mapId}/boss/{bossId}": {
+      "schema": { "$ref": "#/entities/RoomBoss" },
+      "description": "Shared co-op boss state per map."
+    },
+    "/rooms/{mapId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/RoomEvent" },
+      "description": "Live multiplayer event feed per map."
+    }
+  }
+}
