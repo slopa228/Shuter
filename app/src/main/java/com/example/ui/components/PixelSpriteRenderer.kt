@@ -354,6 +354,7 @@ fun DrawScope.drawMinimapOverlay(
     topLeft: Offset,
     mapSizePx: Float,
     worldSize: Float,
+    walls: List<com.example.data.model.WallRect>,
     playerX: Float,
     playerY: Float,
     remotePlayers: List<RoomPlayer>,
@@ -365,16 +366,16 @@ fun DrawScope.drawMinimapOverlay(
 ) {
     val scale = mapSizePx / worldSize
     // Backing
-    drawRoundRect(Color(0xFF0B101A).copy(alpha = 0.88f), topLeft, Size(mapSizePx, mapSizePx), CornerRadius(8f))
+    drawRoundRect(Color(0xFF0B101A).copy(alpha = 0.90f), topLeft, Size(mapSizePx, mapSizePx), CornerRadius(8f))
     drawRoundRect(Color(0xFF2C3B57), topLeft, Size(mapSizePx, mapSizePx), CornerRadius(8f), style = Stroke(2f))
 
-    // Fog-of-war cells
+    // Fog-of-war explored cells
     val cellPx = mapSizePx / gridSize
     for (gy in 0 until gridSize) {
         for (gx in 0 until gridSize) {
             if (explored[gy * gridSize + gx]) {
                 drawRect(
-                    Color(0xFF1E293B).copy(alpha = 0.9f),
+                    Color(0xFF1E293B).copy(alpha = 0.92f),
                     Offset(topLeft.x + gx * cellPx, topLeft.y + gy * cellPx),
                     Size(cellPx + 0.5f, cellPx + 0.5f)
                 )
@@ -382,21 +383,38 @@ fun DrawScope.drawMinimapOverlay(
         }
     }
 
+    // Walls & lava channels on minimap
+    walls.forEach { w ->
+        val col = when (w.kind) {
+            3 -> Color(0xFFEA580C).copy(alpha = 0.85f)
+            2 -> Color(0xFF92400E).copy(alpha = 0.65f)
+            else -> Color(0xFF64748B).copy(alpha = 0.78f)
+        }
+        drawRect(
+            col,
+            Offset(topLeft.x + w.x * scale, topLeft.y + w.y * scale),
+            Size(maxOf(1.5f, w.w * scale), maxOf(1.5f, w.h * scale))
+        )
+    }
+
     // Chests
     chests.filter { !it.opened }.forEach { c ->
         drawCircle(
             if (c.tier == "GOLD") Color(0xFFFFB800) else Color(0xFF38BDF8),
-            radius = 2.6f,
+            radius = if (c.tier == "GOLD") 2.9f else 2.2f,
             center = Offset(topLeft.x + c.x.toFloat() * scale, topLeft.y + c.y.toFloat() * scale)
         )
     }
     // Enemies
     enemies.forEach { e ->
-        drawCircle(Color(0xFFFF3B5C), radius = 2.0f, center = Offset(topLeft.x + e.x * scale, topLeft.y + e.y * scale))
+        drawCircle(Color(0xFFFF3B5C), radius = 1.9f, center = Offset(topLeft.x + e.x * scale, topLeft.y + e.y * scale))
     }
     // Boss
     if (boss.alive) {
-        drawCircle(Color(0xFFA855F7), radius = 4.6f, center = Offset(topLeft.x + boss.x * scale, topLeft.y + boss.y * scale))
+        val bx = topLeft.x + boss.x * scale
+        val by = topLeft.y + boss.y * scale
+        drawCircle(Color(0xFFA855F7).copy(alpha = 0.45f), radius = 6.8f, center = Offset(bx, by))
+        drawCircle(Color(0xFFA855F7), radius = 4.2f, center = Offset(bx, by))
     }
     // Remote online players
     remotePlayers.forEach { rp ->

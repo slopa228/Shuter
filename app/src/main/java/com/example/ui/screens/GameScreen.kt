@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,13 +20,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
@@ -57,7 +57,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +79,7 @@ import com.example.game.GameEngine
 import com.example.ui.AppScreen
 import com.example.ui.components.drawBossSprite
 import com.example.ui.components.drawEnemySprite
+import com.example.ui.components.drawMapWorldLayer
 import com.example.ui.components.drawMinimapOverlay
 import com.example.ui.components.drawPixelChest
 import com.example.ui.components.drawRemotePlayer
@@ -89,9 +92,33 @@ import com.example.ui.theme.EpicViolet
 import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.VoidBg
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
+
+private data class HudSnapshot(
+    val hp: Int = 115,
+    val maxHp: Int = 115,
+    val armor: Int = 30,
+    val maxArmor: Int = 30,
+    val alive: Boolean = true,
+    val respawnSec: Int = 0,
+    val ammoInMag: Int = 12,
+    val maxAmmo: Int = 12,
+    val reloading: Boolean = false,
+    val nearChest: Boolean = false,
+    val mapName: String = "",
+    val explorationPct: Int = 0,
+    val bossAlive: Boolean = true,
+    val bossName: String = "",
+    val bossHp: Int = 1,
+    val bossMaxHp: Int = 1,
+    val bossPhase: Int = 1,
+    val bossDist: Float = 9999f
+)
 
 @Composable
 fun GameScreen(
@@ -116,6 +143,24 @@ fun GameScreen(
     var firing by remember { mutableStateOf(false) }
     var showMinimap by remember { mutableStateOf(true) }
     var renderTrigger by remember { mutableLongStateOf(0L) }
+    var elapsedSec by remember { mutableFloatStateOf(0f) }
+    var hud by remember {
+        mutableStateOf(
+            HudSnapshot(
+                hp = engine.hp,
+                maxHp = engine.maxHp,
+                armor = engine.armor,
+                maxArmor = engine.maxArmor,
+                alive = engine.alive,
+                mapName = engine.mapDef.name,
+                bossAlive = engine.boss.alive,
+                bossName = engine.mapDef.bossName,
+                bossHp = engine.boss.hp,
+                bossMaxHp = engine.boss.maxHp,
+                bossPhase = engine.boss.phase
+            )
+        )
+    }
 
     // Keep profile stats & remote entities synced into the engine
     LaunchedEffect(profile) {
@@ -140,16 +185,47 @@ fun GameScreen(
                 }
                 val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
+                elapsedSec += dt
                 val syncBoss = engine.step(dt, joyX, joyY, firing, profile)
                 syncAccum += dt
                 if (syncAccum >= 0.18f || syncBoss) {
                     syncAccum = 0f
                     onSyncTick(firing, syncBoss)
                 }
+                val bDist = hypot(engine.boss.x - engine.playerX, engine.boss.y - engine.playerY)
+                val nextHud = HudSnapshot(
+                    hp = engine.hp,
+                    maxHp = engine.maxHp,
+                    armor = engine.armor,
+                    maxArmor = engine.maxArmor,
+                    alive = engine.alive,
+                    respawnSec = (engine.respawnTimer.toInt() + 1).coerceAtLeast(1),
+                    ammoInMag = engine.ammoInMag,
+                    maxAmmo = engine.maxAmmo,
+                    reloading = engine.reloadTimer > 0f,
+                    nearChest = engine.nearbyChestId != null,
+                    mapName = engine.mapDef.name,
+                    explorationPct = engine.explorationPercent(),
+                    bossAlive = engine.boss.alive,
+                    bossName = engine.mapDef.bossName,
+                    bossHp = engine.boss.hp,
+                    bossMaxHp = engine.boss.maxHp.coerceAtLeast(1),
+                    bossPhase = engine.boss.phase,
+                    bossDist = bDist
+                )
+                if (nextHud != hud) {
+                    hud = nextHud
+                }
                 renderTrigger++
             }
         }
     }
+
+    val animatedBossProgress by animateFloatAsState(
+        targetValue = (hud.bossHp.toFloat() / hud.bossMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 120),
+        label = "bossHpProgress"
+    )
 
     val otherPlayers = remember(remotePlayers, currentUserId) {
         remotePlayers.filter { it.userId != currentUserId }
@@ -173,45 +249,29 @@ fun GameScreen(
             val camX = engine.playerX + shakeX
             val camY = engine.playerY + shakeY
 
+            val halfW = (size.width / 2f) / cameraZoom
+            val halfH = (size.height / 2f) / cameraZoom
+            val minVisX = camX - halfW - 64f
+            val maxVisX = camX + halfW + 64f
+            val minVisY = camY - halfH - 64f
+            val maxVisY = camY + halfH + 64f
+
             withTransform({
                 translate(left = size.width / 2f, top = size.height / 2f)
                 scale(scaleX = cameraZoom, scaleY = cameraZoom, pivot = Offset.Zero)
                 translate(left = -camX, top = -camY)
             }) {
-                // Checkerboard pixel tile floor
-                val tile = 80f
-                val floorA = Color(map.floorColor)
-                val floorB = Color(map.floorAltColor)
-                val cols = (map.worldSize / tile).toInt()
-                for (row in 0 until cols) {
-                    for (col in 0 until cols) {
-                        val isAlt = (row + col) % 2 == 0
-                        drawRect(if (isAlt) floorA else floorB, Offset(col * tile, row * tile), Size(tile + 0.5f, tile + 0.5f))
-                    }
-                }
-                // Subtle tactical grid border
-                drawRect(Color(map.accentColor).copy(alpha = 0.65f), Offset.Zero, Size(map.worldSize, map.worldSize), style = Stroke(8f))
-
-                // Walls, pillars, crates, lava hazards
-                map.walls.forEach { w ->
-                    when (w.kind) {
-                        3 -> { // glowing lava river hazard
-                            drawRect(Color(0xFFEA580C), Offset(w.x, w.y), Size(w.w, w.h))
-                            drawRect(Color(0xFFFBBF24).copy(alpha = 0.4f + pulse * 0.25f), Offset(w.x + 8f, w.y + 8f), Size(w.w - 16f, w.h - 16f))
-                        }
-                        2 -> { // tactical crate
-                            drawRect(Color(0xFF0B101A), Offset(w.x - 3f, w.y - 3f), Size(w.w + 6f, w.h + 6f))
-                            drawRect(Color(0xFF78350F), Offset(w.x, w.y), Size(w.w, w.h))
-                            drawRect(Color(0xFFB45309), Offset(w.x + 5f, w.y + 5f), Size(w.w - 10f, w.h - 10f))
-                        }
-                        else -> { // stone wall / pillar with top cap depth
-                            drawRect(Color.Black.copy(alpha = 0.45f), Offset(w.x + 6f, w.y + 10f), Size(w.w, w.h))
-                            drawRect(Color(map.wallColor), Offset(w.x, w.y), Size(w.w, w.h))
-                            drawRect(Color(map.wallTopColor), Offset(w.x, w.y), Size(w.w, 12f))
-                            drawRect(Color(0xFF0B101A), Offset(w.x, w.y), Size(w.w, w.h), style = Stroke(3f))
-                        }
-                    }
-                }
+                // Detailed viewport-culled biome terrain, roads, landmarks, animated props & walls
+                drawMapWorldLayer(
+                    map = map,
+                    minX = minVisX,
+                    maxX = maxVisX,
+                    minY = minVisY,
+                    maxY = maxVisY,
+                    zoom = cameraZoom,
+                    pulse = pulse,
+                    timeSec = elapsedSec
+                )
 
                 // Chests
                 engine.chests.forEach { chest -> drawPixelChest(chest, pulse) }
@@ -279,13 +339,39 @@ fun GameScreen(
                 }
             }
 
+            // Off-screen boss compass arrow so players can find the boss on big 2800x2800 maps
+            if (engine.boss.alive) {
+                val dx = engine.boss.x - camX
+                val dy = engine.boss.y - camY
+                val screenDist = hypot(dx * cameraZoom, dy * cameraZoom)
+                val edgeR = minOf(size.width, size.height) * 0.36f
+                if (screenDist > edgeR) {
+                    val angle = atan2(dy, dx)
+                    val ax = size.width / 2f + cos(angle) * edgeR
+                    val ay = size.height / 2f + sin(angle) * edgeR
+                    val deg = (angle * 180.0 / PI).toFloat()
+                    rotate(degrees = deg, pivot = Offset(ax, ay)) {
+                        val arrow = Path().apply {
+                            moveTo(ax + 16f, ay)
+                            lineTo(ax - 10f, ay - 10f)
+                            lineTo(ax - 5f, ay)
+                            lineTo(ax - 10f, ay + 10f)
+                            close()
+                        }
+                        drawPath(arrow, color = EpicViolet.copy(alpha = 0.9f))
+                        drawPath(arrow, color = Color.White, style = Stroke(2f))
+                    }
+                }
+            }
+
             // Minimap top-right
             if (showMinimap) {
-                val mapPx = 112.dp.toPx()
+                val mapPx = 118.dp.toPx()
                 drawMinimapOverlay(
                     topLeft = Offset(size.width - mapPx - 12.dp.toPx(), 108.dp.toPx()),
                     mapSizePx = mapPx,
                     worldSize = map.worldSize,
+                    walls = map.walls,
                     playerX = engine.playerX,
                     playerY = engine.playerY,
                     remotePlayers = otherPlayers,
@@ -320,18 +406,18 @@ fun GameScreen(
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("HP ${engine.hp}/${engine.maxHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
+                            Text("HP ${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
                             Spacer(modifier = Modifier.weight(1f))
                             Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
                         }
                         LinearProgressIndicator(
-                            progress = { (engine.hp.toFloat() / engine.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                            color = if (engine.hp < engine.maxHp * 0.3f) DangerCrimson else EmeraldHp,
+                            progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else EmeraldHp,
                             trackColor = VoidBg,
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
                         )
                         LinearProgressIndicator(
-                            progress = { if (engine.maxArmor > 0) (engine.armor.toFloat() / engine.maxArmor).coerceIn(0f, 1f) else 0f },
+                            progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
                             color = ElectricCyan,
                             trackColor = VoidBg,
                             modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
@@ -367,7 +453,7 @@ fun GameScreen(
                     HudMiniButton(Icons.Default.ZoomOut, "Отдалить") { onZoomChange(cameraZoom - 0.22f) }
                     HudMiniButton(Icons.Default.ZoomIn, "Приблизить") { onZoomChange(cameraZoom + 0.22f) }
                     HudMiniButton(Icons.Default.Map, "Вся карта") {
-                        onZoomChange(if (cameraZoom > 0.45f) 0.34f else 0.95f)
+                        onZoomChange(if (cameraZoom > 0.38f) 0.25f else 0.95f)
                         showMinimap = !showMinimap
                     }
                 }
@@ -376,7 +462,7 @@ fun GameScreen(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "${engine.mapDef.name} • ${engine.explorationPercent()}%",
+                        text = "${hud.mapName} • ${hud.explorationPct}%",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -384,27 +470,29 @@ fun GameScreen(
                 }
             }
 
-            // Boss Health Bar
-            if (engine.boss.alive && hypot(engine.boss.x - engine.playerX, engine.boss.y - engine.playerY) < 760f) {
+            // Boss Health Bar (reactively driven by HudSnapshot so it updates instantly on every hit)
+            if (hud.bossAlive && (hud.bossDist < 920f || hud.bossHp < hud.bossMaxHp)) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
-                    color = VoidBg.copy(alpha = 0.88f),
+                    color = VoidBg.copy(alpha = 0.90f),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.5.dp, EpicViolet, RoundedCornerShape(8.dp))
+                        .testTag("boss_health_card")
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("БОСС: ${engine.mapDef.bossName}", style = MaterialTheme.typography.labelLarge, color = EpicViolet)
+                            Text("БОСС: ${hud.bossName}", style = MaterialTheme.typography.labelLarge, color = EpicViolet)
                             Spacer(modifier = Modifier.weight(1f))
-                            Text("Ф.${engine.boss.phase} • ${engine.boss.hp}/${engine.boss.maxHp}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                            Text("Ф.${hud.bossPhase} • ${hud.bossHp}/${hud.bossMaxHp}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
                         }
+                        Spacer(modifier = Modifier.height(3.dp))
                         LinearProgressIndicator(
-                            progress = { (engine.boss.hp.toFloat() / engine.boss.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                            progress = { animatedBossProgress },
                             color = DangerCrimson,
                             trackColor = SlateSurface,
-                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp))
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
                         )
                     }
                 }
@@ -429,7 +517,7 @@ fun GameScreen(
         }
 
         // --- DEATH / RESPAWN OVERLAY ---
-        if (!engine.alive) {
+        if (!hud.alive) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -446,7 +534,7 @@ fun GameScreen(
                 ) {
                     Text("ВЫ ПОГИБЛИ", style = MaterialTheme.typography.headlineLarge, color = DangerCrimson)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Возрождение через ${engine.respawnTimer.toInt() + 1} с", style = MaterialTheme.typography.bodyLarge, color = Color.White)
+                    Text("Возрождение через ${hud.respawnSec} с", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = { engine.instantRespawn() },
@@ -490,9 +578,9 @@ fun GameScreen(
                         modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
                     ) {
                         Text(
-                            text = if (engine.reloadTimer > 0f) "Перезарядка..." else "${weapon.name}  ${engine.ammoInMag}/${engine.maxAmmo}",
+                            text = if (hud.reloading) "Перезарядка..." else "${weapon.name}  ${hud.ammoInMag}/${hud.maxAmmo}",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (engine.reloadTimer > 0f) AmberGold else ElectricCyan,
+                            color = if (hud.reloading) AmberGold else ElectricCyan,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -510,7 +598,7 @@ fun GameScreen(
                         }
 
                         // Interact (Chest)
-                        val nearChest = engine.nearbyChestId != null
+                        val nearChest = hud.nearChest
                         CircleActionButton(
                             icon = Icons.Default.TouchApp,
                             label = if (nearChest) "ОТКР" else "ЛУТ",

@@ -184,6 +184,7 @@ class GameViewModel(
     )
 
     private var presenceJob: Job? = null
+    private var bossSyncJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -226,7 +227,7 @@ class GameViewModel(
     }
 
     fun setZoom(zoom: Float) {
-        _cameraZoom.value = zoom.coerceIn(0.32f, 1.45f)
+        _cameraZoom.value = zoom.coerceIn(0.22f, 1.45f)
     }
 
     fun updateExplorationProgress() {
@@ -358,35 +359,44 @@ class GameViewModel(
 
     fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
         val p = profileState.value ?: return
-        if (presenceJob?.isActive == true) return
         val mapId = _selectedMapId.value
-        presenceJob = viewModelScope.launch {
-            repository.syncPlayerPresence(
-                mapId = mapId,
-                profile = p,
-                x = gameEngine.playerX,
-                y = gameEngine.playerY,
-                aimAngle = gameEngine.aimAngle,
-                hp = gameEngine.hp,
-                maxHp = gameEngine.maxHp,
-                armor = gameEngine.armor,
-                maxArmor = gameEngine.maxArmor,
-                shooting = shooting,
-                alive = gameEngine.alive,
-                sessionKills = gameEngine.sessionKills
-            )
-            if (syncBoss) {
+        if (presenceJob?.isActive != true) {
+            presenceJob = viewModelScope.launch {
+                repository.syncPlayerPresence(
+                    mapId = mapId,
+                    profile = p,
+                    x = gameEngine.playerX,
+                    y = gameEngine.playerY,
+                    aimAngle = gameEngine.aimAngle,
+                    hp = gameEngine.hp,
+                    maxHp = gameEngine.maxHp,
+                    armor = gameEngine.armor,
+                    maxArmor = gameEngine.maxArmor,
+                    shooting = shooting,
+                    alive = gameEngine.alive,
+                    sessionKills = gameEngine.sessionKills
+                )
+                updateExplorationProgress()
+            }
+        }
+        if (syncBoss && bossSyncJob?.isActive != true) {
+            val bx = gameEngine.boss.x
+            val by = gameEngine.boss.y
+            val bhp = gameEngine.boss.hp
+            val bphase = gameEngine.boss.phase
+            val bability = gameEngine.boss.ability
+            val balive = gameEngine.boss.alive
+            bossSyncJob = viewModelScope.launch {
                 repository.syncBossState(
                     mapId = mapId,
-                    x = gameEngine.boss.x,
-                    y = gameEngine.boss.y,
-                    hp = gameEngine.boss.hp,
-                    phase = gameEngine.boss.phase,
-                    ability = gameEngine.boss.ability,
-                    alive = gameEngine.boss.alive
+                    x = bx,
+                    y = by,
+                    hp = bhp,
+                    phase = bphase,
+                    ability = bability,
+                    alive = balive
                 )
             }
-            updateExplorationProgress()
         }
     }
 

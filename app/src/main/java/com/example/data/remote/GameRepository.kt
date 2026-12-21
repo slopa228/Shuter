@@ -436,9 +436,11 @@ class GameRepository(private val db: FirebaseFirestore) {
             val roomRef = db.collection("rooms").document(mapId)
             val chestsRef = roomRef.collection("chests")
             val existingChests = chestsRef.whereEqualTo("mapId", mapId).get().await()
-            if (existingChests.isEmpty) {
+            val existingIds = existingChests.documents.map { it.id }.toSet()
+            val missingSpawns = mapDef.chestSpawns.filter { it.id !in existingIds }
+            if (missingSpawns.isNotEmpty()) {
                 val batch = db.batch()
-                mapDef.chestSpawns.forEach { spawn ->
+                missingSpawns.forEach { spawn ->
                     batch.set(
                         chestsRef.document(spawn.id),
                         mapOf(

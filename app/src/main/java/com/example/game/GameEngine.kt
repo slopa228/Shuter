@@ -146,9 +146,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
     val chests = mutableListOf<RoomChest>()
     var boss = BossEntity(1180f, 380f, 1200, 1200)
 
-    // Exploration fog-of-war (16x16 grid per map)
+    // Exploration fog-of-war (24x24 grid per map)
     private val exploredByMap = mutableMapOf<String, BooleanArray>()
-    val gridSize = 16
+    val gridSize = 24
 
     private var nextEnemyId = 1
     private var enemyRespawnTimer = 8f
@@ -176,7 +176,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
         newMap.chestSpawns.forEach { sp ->
             chests.add(RoomChest(docId = sp.id, mapId = newMap.id, x = sp.x.toDouble(), y = sp.y.toDouble(), tier = sp.tier, opened = false))
         }
-        spawnWaveEnemies(7 + newMap.difficulty * 2)
+        spawnWaveEnemies(12 + newMap.difficulty * 3)
         markExplored(playerX, playerY)
     }
 
@@ -219,15 +219,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
         if (!remote.alive && boss.alive) {
             boss.hp = 0
             boss.alive = false
+            boss.phase = 3
         } else if (remote.alive && !boss.alive) {
-            boss.hp = remote.hp.toInt()
+            boss.hp = remote.hp.toInt().coerceIn(0, boss.maxHp)
             boss.alive = true
             boss.x = remote.x.toFloat()
             boss.y = remote.y.toFloat()
-            boss.phase = remote.phase.toInt()
+            boss.phase = remote.phase.toInt().coerceIn(1, 3)
         } else if (remote.hp < boss.hp && !boss.dirtySync) {
-            boss.hp = remote.hp.toInt()
-            boss.phase = remote.phase.toInt()
+            boss.hp = remote.hp.toInt().coerceIn(0, boss.maxHp)
+            boss.phase = remote.phase.toInt().coerceIn(1, 3)
         }
     }
 
@@ -245,8 +246,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
         val cellSize = mapDef.worldSize / gridSize
         val cx = (wx / cellSize).toInt().coerceIn(0, gridSize - 1)
         val cy = (wy / cellSize).toInt().coerceIn(0, gridSize - 1)
-        for (dy in -1..1) {
-            for (dx in -1..1) {
+        for (dy in -2..2) {
+            for (dx in -2..2) {
+                if (dx * dx + dy * dy > 5) continue
                 val nx = cx + dx
                 val ny = cy + dy
                 if (nx in 0 until gridSize && ny in 0 until gridSize) {
@@ -461,11 +463,11 @@ class GameEngine(private val callbacks: GameCallbacks) {
         // Update bullets & collisions
         updateBullets(dt, profile)
 
-        // Keep enemies populated
+        // Keep enemies populated across the larger map
         enemyRespawnTimer -= dt
-        if (enemyRespawnTimer <= 0f && enemies.size < 6 + mapDef.difficulty * 2) {
-            spawnWaveEnemies(2)
-            enemyRespawnTimer = 6.5f
+        if (enemyRespawnTimer <= 0f && enemies.size < 11 + mapDef.difficulty * 3) {
+            spawnWaveEnemies(3)
+            enemyRespawnTimer = 6.0f
         }
 
         val shouldSyncBoss = boss.dirtySync && bossSyncThrottle <= 0f
@@ -583,7 +585,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
         }
 
         val dist = hypot(playerX - boss.x, playerY - boss.y)
-        if (dist > 620f) return
+        if (dist > 740f) return
 
         val slowMult = if (boss.slowTimer > 0f) 0.55f else 1f
         val angleToPlayer = atan2(playerY - boss.y, playerX - boss.x)
