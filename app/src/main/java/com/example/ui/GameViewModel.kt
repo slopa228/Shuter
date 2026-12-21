@@ -53,6 +53,7 @@ enum class AppScreen {
     MAPS,
     INVENTORY,
     SHOP,
+    PVP,
     EXTRAS,
     ADMIN
 }
@@ -111,6 +112,77 @@ class GameViewModel(
 
     private val _explorationMap = MutableStateFlow<Map<String, Int>>(emptyMap())
     val explorationMap: StateFlow<Map<String, Int>> = _explorationMap.asStateFlow()
+
+    // --- PVP DUEL STATE ---
+    private val _activePvpRoomCode = MutableStateFlow<String?>(null)
+    val activePvpRoomCode: StateFlow<String?> = _activePvpRoomCode.asStateFlow()
+
+    private val _pvpInBotMode = MutableStateFlow(false)
+    val pvpInBotMode: StateFlow<Boolean> = _pvpInBotMode.asStateFlow()
+
+    private val _pvpRoomState = MutableStateFlow<com.example.data.model.PvpRoom?>(null)
+    val pvpRoomState: StateFlow<com.example.data.model.PvpRoom?> = _pvpRoomState.asStateFlow()
+
+    private val _waitingPvpRooms = MutableStateFlow<List<com.example.data.model.PvpRoom>>(emptyList())
+    val waitingPvpRooms: StateFlow<List<com.example.data.model.PvpRoom>> = _waitingPvpRooms.asStateFlow()
+
+    private val processedPvpHitIds = HashSet<String>()
+    private var pvpRoomJob: Job? = null
+    private var pvpPlayersJob: Job? = null
+    private var pvpHitsJob: Job? = null
+    private var pvpLobbyJob: Job? = null
+    private var pvpSyncJob: Job? = null
+    private var pvpShotThrottleMs = 0L
+
+    val pvpEngine: com.example.game.PvpEngine = com.example.game.PvpEngine(
+        onLocalShot = { x, y, angle ->
+            val code = _activePvpRoomCode.value ?: return@PvpEngine
+            if (_pvpInBotMode.value || isOffline) return@PvpEngine
+            val now = SystemClock.elapsedRealtime()
+            if (now - pvpShotThrottleMs < 140L) return@PvpEngine
+            pvpShotThrottleMs = now
+            viewModelScope.launch {
+                repository.postPvpHitEvent(code, "", "SHOT", 0, x, y, angle)
+            }
+        },
+        onLocalHitOpponent = { dmg, targetUid, killed ->
+            val code = _activePvpRoomCode.value ?: return@PvpEngine
+            if (_pvpInBotMode.value || isOffline) return@PvpEngine
+            viewModelScope.launch {
+                repository.postPvpHitEvent(
+                    code, targetUid,
+                    if (killed) "KILL" else "HIT",
+                    dmg, pvpEngine.playerX, pvpEngine.playerY, pvpEngine.aimAngle
+                )
+            }
+        },
+        onLocalDied = {
+            val code = _activePvpRoomCode.value ?: return@PvpEngine
+            val room = _pvpRoomState.value ?: return@PvpEngine
+            if (_pvpInBotMode.value || isOffline) return@PvpEngine
+            val isHost = room.hostUid == currentUserId
+            val nextHostScore = if (isHost) room.hostScore else room.hostScore + 1L
+            val nextGuestScore = if (isHost) room.guestScore + 1L else room.guestScore
+            val finished = nextHostScore >= room.targetScore || nextGuestScore >= room.targetScore
+            viewModelScope.launch {
+                repository.updatePvpScore(code, nextHostScore, nextGuestScore, if (finished) "FINISHED" else "ACTIVE")
+            }
+        },
+        onMatchEnded = { won ->
+            if (won) {
+                val reward = if (_pvpInBotMode.value) 50 else 200
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(reward, 45)
+                } else {
+                    val p = profileState.value
+                    if (p != null) viewModelScope.launch { repository.grantGameplayReward(p, reward, 45) }
+                }
+                showMessage("ПОБЕДА В ПвП! +${reward}🪙")
+            } else {
+                showMessage("Поражение — попробуй реванш!")
+            }
+        }
+    )
 
     val profileState: StateFlow<PlayerProfile?> = if (offlineStore != null) {
         offlineStore.profile
@@ -421,6 +493,184 @@ class GameViewModel(
         _currentScreen.value = screen
         if (screen == AppScreen.ADMIN && _isAdmin.value) {
             refreshAdminData()
+        }
+        if (screen == AppScreen.PVP) {
+            startPvpLobbyObserver()
+        } else {
+            pvpLobbyJob?.cancel()
+        }
+    }
+
+    // --- PVP DUEL ACTIONS ---
+    private fun startPvpLobbyObserver() {
+        if (isOffline) return
+        pvpLobbyJob?.cancel()
+        pvpLobbyJob = viewModelScope.launch {
+            repository.observeWaitingPvpRooms().collect { rooms ->
+                _waitingPvpRooms.value = rooms.filter { it.hostUid != currentUserId }
+            }
+        }
+    }
+
+    fun startBotPvpDuel() {
+        val p = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = userDisplayName)
+        leavePvpMatch(silent = true)
+        _pvpInBotMode.value = true
+        _activePvpRoomCode.value = "BOT"
+        pvpEngine.startMatch(p, host = true, botMode = true, goal = 5)
+    }
+
+    fun createFriendPvpRoom() {
+        if (isOffline) {
+            showMessage("Для ПвП с другом войдите через Google")
+            return
+        }
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            val res = repository.createPvpRoom(p)
+            if (res.isSuccess) {
+                val code = res.getOrThrow()
+                attachToPvpRoom(code, isHost = true, p)
+                showMessage("Комната создана! Код: $code")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка создания комнаты")
+            }
+        }
+    }
+
+    fun joinFriendPvpRoom(code: String) {
+        if (isOffline) {
+            showMessage("Для ПвП с другом войдите через Google")
+            return
+        }
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            val res = repository.joinPvpRoom(code, p)
+            if (res.isSuccess) {
+                val room = res.getOrThrow()
+                attachToPvpRoom(room.roomCode, isHost = room.hostUid == currentUserId, p)
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не удалось войти в комнату")
+            }
+        }
+    }
+
+    private fun attachToPvpRoom(code: String, isHost: Boolean, profile: PlayerProfile) {
+        _pvpInBotMode.value = false
+        _activePvpRoomCode.value = code
+        processedPvpHitIds.clear()
+        pvpEngine.startMatch(profile, host = isHost, botMode = false, goal = 5)
+
+        pvpRoomJob?.cancel()
+        pvpRoomJob = viewModelScope.launch {
+            repository.observePvpRoom(code).collect { room ->
+                if (room == null) return@collect
+                _pvpRoomState.value = room
+                pvpEngine.targetScore = room.targetScore.toInt().coerceAtLeast(1)
+                if (isHost) {
+                    pvpEngine.localScore = room.hostScore.toInt()
+                    pvpEngine.opponentScore = room.guestScore.toInt()
+                } else {
+                    pvpEngine.localScore = room.guestScore.toInt()
+                    pvpEngine.opponentScore = room.hostScore.toInt()
+                }
+                if (room.status == "FINISHED" && !pvpEngine.matchFinished) {
+                    pvpEngine.matchFinished = true
+                    val won = pvpEngine.localScore >= pvpEngine.targetScore
+                    pvpEngine.localWon = won
+                    if (won) {
+                        repository.grantGameplayReward(profile, 200, 45)
+                        showMessage("ПОБЕДА В ПвП! +200🪙")
+                    }
+                }
+            }
+        }
+
+        pvpPlayersJob?.cancel()
+        pvpPlayersJob = viewModelScope.launch {
+            repository.observePvpPlayers(code).collect { players ->
+                val enemy = players.firstOrNull { it.userId != currentUserId }
+                if (enemy != null) {
+                    pvpEngine.applyRemoteOpponent(enemy)
+                }
+            }
+        }
+
+        pvpHitsJob?.cancel()
+        pvpHitsJob = viewModelScope.launch {
+            val joinWallMs = System.currentTimeMillis() - 1500L
+            repository.observePvpHits(code).collect { hits ->
+                val curProfile = profileState.value ?: profile
+                for (h in hits) {
+                    if (h.docId in processedPvpHitIds) continue
+                    processedPvpHitIds.add(h.docId)
+                    if (h.senderUid == currentUserId) continue
+                    val createdMs = h.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                    if (createdMs < joinWallMs) continue
+                    when (h.eventType) {
+                        "SHOT" -> pvpEngine.spawnRemoteShotVisual(h.shotX.toFloat(), h.shotY.toFloat(), h.shotAngle.toFloat(), pvpEngine.opponent.weaponId)
+                        "HIT", "KILL" -> if (h.targetUid == currentUserId) {
+                            pvpEngine.applyIncomingDamage(h.damage.toInt(), curProfile)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncPvpTick(shooting: Boolean) {
+        val code = _activePvpRoomCode.value ?: return
+        if (_pvpInBotMode.value || isOffline || !isInForeground || _currentScreen.value != AppScreen.PVP) return
+        val p = profileState.value ?: return
+        if (pvpSyncJob?.isActive == true) return
+        pvpSyncJob = viewModelScope.launch {
+            repository.syncPvpPlayer(
+                roomCode = code,
+                profile = p,
+                x = pvpEngine.playerX,
+                y = pvpEngine.playerY,
+                aimAngle = pvpEngine.aimAngle,
+                hp = pvpEngine.hp,
+                maxHp = pvpEngine.maxHp,
+                armor = pvpEngine.armor,
+                maxArmor = pvpEngine.maxArmor,
+                shooting = shooting,
+                alive = pvpEngine.alive
+            )
+        }
+    }
+
+    fun rematchPvp() {
+        val p = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = userDisplayName)
+        if (_pvpInBotMode.value) {
+            pvpEngine.startMatch(p, host = true, botMode = true, goal = 5)
+            return
+        }
+        val code = _activePvpRoomCode.value ?: return
+        pvpEngine.startMatch(p, host = pvpEngine.isHost, botMode = false, goal = 5)
+        viewModelScope.launch {
+            repository.updatePvpScore(code, 0L, 0L, "ACTIVE")
+        }
+    }
+
+    fun leavePvpMatch(silent: Boolean = false) {
+        val code = _activePvpRoomCode.value
+        val wasBot = _pvpInBotMode.value
+        val wasHost = pvpEngine.isHost
+        pvpRoomJob?.cancel()
+        pvpPlayersJob?.cancel()
+        pvpHitsJob?.cancel()
+        pvpSyncJob?.cancel()
+        _activePvpRoomCode.value = null
+        _pvpRoomState.value = null
+        _pvpInBotMode.value = false
+        if (!wasBot && code != null && !isOffline) {
+            cleanupScope.launch {
+                repository.leavePvpRoom(code, deleteIfHost = wasHost)
+            }
+        }
+        if (!silent) {
+            startPvpLobbyObserver()
         }
     }
 
@@ -1033,6 +1283,7 @@ class GameViewModel(
     }
 
     override fun onCleared() {
+        leavePvpMatch(silent = true)
         leaveCurrentPresence()
         super.onCleared()
     }

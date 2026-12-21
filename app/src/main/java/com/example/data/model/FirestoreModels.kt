@@ -190,3 +190,58 @@ data class PlayerGift(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class PvpRoom(
+    @DocumentId val docId: String = "",
+    val roomCode: String = "",
+    val hostUid: String = "",
+    val hostNick: String = "Хост",
+    val guestUid: String = "",
+    val guestNick: String = "",
+    val status: String = "WAITING", // WAITING, ACTIVE, FINISHED
+    val hostScore: Long = 0L,
+    val guestScore: Long = 0L,
+    val targetScore: Long = 5L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PvpPlayerState(
+    @DocumentId val docId: String = "",
+    val userId: String = "",
+    val nickname: String = "Боец",
+    val x: Double = 180.0,
+    val y: Double = 500.0,
+    val aimAngle: Double = 0.0,
+    val hp: Long = 100L,
+    val maxHp: Long = 100L,
+    val armor: Long = 30L,
+    val maxArmor: Long = 30L,
+    val weaponId: String = "rusty_pistol",
+    val skinColor: String = "#F1C27D",
+    val hairStyle: Long = 0L,
+    val hairColor: String = "#1F2937",
+    val outfitColor: String = "#65A30D",
+    val shooting: Boolean = false,
+    val alive: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PvpHitEvent(
+    @DocumentId val docId: String = "",
+    val senderUid: String = "",
+    val targetUid: String = "",
+    val eventType: String = "SHOT", // SHOT, HIT, KILL
+    val damage: Long = 0L,
+    val shotX: Double = 0.0,
+    val shotY: Double = 0.0,
+    val shotAngle: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+

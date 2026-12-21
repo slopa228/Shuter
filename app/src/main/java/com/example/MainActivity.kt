@@ -57,6 +57,7 @@ import com.example.ui.screens.CharacterCreatorScreen
 import com.example.ui.screens.GameScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.MapsScreen
+import com.example.ui.screens.PvpScreen
 import com.example.ui.screens.QuestsAndSocialScreen
 import com.example.ui.screens.ShopScreen
 import com.example.ui.theme.AmberGold
@@ -181,6 +182,10 @@ private fun AuthenticatedGameHost(
     val adminLoading by viewModel.adminLoading.collectAsStateWithLifecycle()
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
+    val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
+    val pvpBotMode by viewModel.pvpInBotMode.collectAsStateWithLifecycle()
+    val waitingPvpRooms by viewModel.waitingPvpRooms.collectAsStateWithLifecycle()
 
     LaunchedEffect(feedback) {
         if (!feedback.isNullOrBlank()) {
@@ -274,6 +279,22 @@ private fun AuthenticatedGameHost(
                     onBuyDrone = { viewModel.buyDrone(it) },
                     onBuyCosmetic = { viewModel.buyCosmetic(it) },
                     onUpgrade = { key, label -> viewModel.upgradeStat(key, label) }
+                )
+                AppScreen.PVP -> PvpScreen(
+                    engine = viewModel.pvpEngine,
+                    profile = profile,
+                    activeRoomCode = pvpRoomCode,
+                    activeRoom = pvpRoom,
+                    isBotMode = pvpBotMode,
+                    isOffline = isOffline,
+                    waitingRooms = waitingPvpRooms,
+                    onBackToGame = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onCreateRoom = { viewModel.createFriendPvpRoom() },
+                    onJoinRoom = { viewModel.joinFriendPvpRoom(it) },
+                    onStartBot = { viewModel.startBotPvpDuel() },
+                    onSyncTick = { viewModel.syncPvpTick(it) },
+                    onRematch = { viewModel.rematchPvp() },
+                    onLeaveMatch = { viewModel.leavePvpMatch() }
                 )
                 AppScreen.EXTRAS -> QuestsAndSocialScreen(
                     profile = profile,

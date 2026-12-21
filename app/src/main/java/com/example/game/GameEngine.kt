@@ -448,8 +448,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     fun instantRespawn() {
-        playerX = mapDef.playerSpawnX
-        playerY = mapDef.playerSpawnY
+        val safe = resolveCircleWalls(mapDef.playerSpawnX, mapDef.playerSpawnY, 18f)
+        playerX = safe.first
+        playerY = safe.second
         hp = maxHp
         armor = maxArmor
         ammoInMag = maxAmmo
@@ -704,7 +705,8 @@ class GameEngine(private val callbacks: GameCallbacks) {
             for (tp in teleporters) {
                 if (hypot(playerX - tp.ax, playerY - tp.ay) < 34f) {
                     spawnBurst(playerX, playerY, tp.color, 18)
-                    playerX = tp.bx; playerY = tp.by
+                    val safe = resolveCircleWalls(tp.bx, tp.by, 18f)
+                    playerX = safe.first; playerY = safe.second
                     teleportCooldown = 2.0f
                     spawnBurst(playerX, playerY, tp.color, 20)
                     floatingTexts.add(FloatingText(playerX, playerY - 36f, "ТЕЛЕПОРТ!", tp.color))
@@ -712,7 +714,8 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     break
                 } else if (hypot(playerX - tp.bx, playerY - tp.by) < 34f) {
                     spawnBurst(playerX, playerY, tp.color, 18)
-                    playerX = tp.ax; playerY = tp.ay
+                    val safe = resolveCircleWalls(tp.ax, tp.ay, 18f)
+                    playerX = safe.first; playerY = safe.second
                     teleportCooldown = 2.0f
                     spawnBurst(playerX, playerY, tp.color, 20)
                     floatingTexts.add(FloatingText(playerX, playerY - 36f, "ТЕЛЕПОРТ!", tp.color))
@@ -1265,43 +1268,87 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     private fun moveWithCollision(dx: Float, dy: Float, radius: Float) {
-        val tryX = resolveCircleWalls(playerX + dx, playerY, radius)
-        playerX = tryX.first
-        val tryY = resolveCircleWalls(playerX, playerY + dy, radius)
-        playerY = tryY.second
+        val dist = hypot(dx, dy)
+        if (dist <= 0.0001f) {
+            val safe = resolveCircleWalls(playerX, playerY, radius)
+            playerX = safe.first
+            playerY = safe.second
+            return
+        }
+        val maxStep = radius * 0.4f
+        val steps = max(1, kotlin.math.ceil(dist / maxStep).toInt()).coerceAtMost(12)
+        val stepX = dx / steps
+        val stepY = dy / steps
+        var cx = playerX
+        var cy = playerY
+        repeat(steps) {
+            val afterX = resolveCircleWalls(cx + stepX, cy, radius)
+            cx = afterX.first
+            cy = afterX.second
+            val afterY = resolveCircleWalls(cx, cy + stepY, radius)
+            cx = afterY.first
+            cy = afterY.second
+        }
+        playerX = cx
+        playerY = cy
     }
 
     private fun resolveCircleWalls(cx: Float, cy: Float, radius: Float): Pair<Float, Float> {
         var rx = cx.coerceIn(radius + 20f, mapDef.worldSize - radius - 20f)
         var ry = cy.coerceIn(radius + 20f, mapDef.worldSize - radius - 20f)
-        for (w in mapDef.walls) {
-            val closestX = rx.coerceIn(w.x, w.x + w.w)
-            val closestY = ry.coerceIn(w.y, w.y + w.h)
-            val dx = rx - closestX
-            val dy = ry - closestY
-            val distSq = dx * dx + dy * dy
-            if (distSq < radius * radius) {
-                val dist = max(0.001f, hypot(dx, dy))
-                val push = radius - dist
-                rx += (dx / dist) * push
-                ry += (dy / dist) * push
+        repeat(2) {
+            for (w in mapDef.walls) {
+                val res = pushCircleOutOfRect(rx, ry, radius, w.x, w.y, w.w, w.h)
+                rx = res.first
+                ry = res.second
             }
-        }
-        for (bw in breakables) {
-            if (bw.broken) continue
-            val closestX = rx.coerceIn(bw.x, bw.x + bw.w)
-            val closestY = ry.coerceIn(bw.y, bw.y + bw.h)
-            val dx = rx - closestX
-            val dy = ry - closestY
-            val distSq = dx * dx + dy * dy
-            if (distSq < radius * radius) {
-                val dist = max(0.001f, hypot(dx, dy))
-                val push = radius - dist
-                rx += (dx / dist) * push
-                ry += (dy / dist) * push
+            for (bw in breakables) {
+                if (bw.broken) continue
+                val res = pushCircleOutOfRect(rx, ry, radius, bw.x, bw.y, bw.w, bw.h)
+                rx = res.first
+                ry = res.second
             }
+            rx = rx.coerceIn(radius + 20f, mapDef.worldSize - radius - 20f)
+            ry = ry.coerceIn(radius + 20f, mapDef.worldSize - radius - 20f)
         }
         return rx to ry
+    }
+
+    private fun pushCircleOutOfRect(
+        rx: Float,
+        ry: Float,
+        radius: Float,
+        wx: Float,
+        wy: Float,
+        ww: Float,
+        wh: Float
+    ): Pair<Float, Float> {
+        val right = wx + ww
+        val bottom = wy + wh
+        val closestX = rx.coerceIn(wx, right)
+        val closestY = ry.coerceIn(wy, bottom)
+        val dx = rx - closestX
+        val dy = ry - closestY
+        val distSq = dx * dx + dy * dy
+        if (distSq >= radius * radius) return rx to ry
+
+        // Interior containment fix: when circle center is inside the wall rectangle,
+        // dx == 0 && dy == 0 so push out along the shortest axis to the outside face.
+        if (distSq < 0.0001f) {
+            val dLeft = rx - wx
+            val dRight = right - rx
+            val dTop = ry - wy
+            val dBottom = bottom - ry
+            return when (min(min(dLeft, dRight), min(dTop, dBottom))) {
+                dLeft -> (wx - radius) to ry
+                dRight -> (right + radius) to ry
+                dTop -> rx to (wy - radius)
+                else -> rx to (bottom + radius)
+            }
+        }
+        val dist = kotlin.math.sqrt(distSq)
+        val push = radius - dist
+        return (rx + (dx / dist) * push) to (ry + (dy / dist) * push)
     }
 
     private fun hitsWall(px: Float, py: Float, r: Float): Boolean {

@@ -1071,6 +1071,224 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    // --- FRIEND PVP DUEL ROOMS ---
+    fun observeWaitingPvpRooms(): Flow<List<com.example.data.model.PvpRoom>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("pvp_rooms")
+                .whereEqualTo("status", "WAITING")
+                .limit(20)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(com.example.data.model.PvpRoom::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "pvp_rooms", uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePvpRoom(roomCode: String): Flow<com.example.data.model.PvpRoom?> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("pvp_rooms").document(roomCode)
+                .snapshots()
+                .map { snap -> snap.toObject(com.example.data.model.PvpRoom::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.GET, "pvp_rooms/$roomCode", uid)
+                    emit(null)
+                }
+        )
+    }
+
+    fun observePvpPlayers(roomCode: String): Flow<List<com.example.data.model.PvpPlayerState>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("pvp_rooms").document(roomCode).collection("players")
+                .snapshots()
+                .map { snap -> snap.toObjects(com.example.data.model.PvpPlayerState::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "pvp_rooms/$roomCode/players", uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePvpHits(roomCode: String): Flow<List<com.example.data.model.PvpHitEvent>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("pvp_rooms").document(roomCode).collection("hits")
+                .limit(30)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(com.example.data.model.PvpHitEvent::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "pvp_rooms/$roomCode/hits", uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun createPvpRoom(host: PlayerProfile): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val code = ((1000..9999).random()).toString()
+        val ref = db.collection("pvp_rooms").document(code)
+        return try {
+            ref.set(
+                mapOf(
+                    "roomCode" to code,
+                    "hostUid" to uid,
+                    "hostNick" to host.nickname.take(20).ifBlank { "Хост" },
+                    "guestUid" to "",
+                    "guestNick" to "",
+                    "status" to "WAITING",
+                    "hostScore" to 0L,
+                    "guestScore" to 0L,
+                    "targetScore" to 5L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinPvpRoom(codeRaw: String, guest: PlayerProfile): Result<com.example.data.model.PvpRoom> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val code = codeRaw.trim().filter { it.isLetterOrDigit() }.take(8)
+        if (code.length < 3) return Result.failure(IllegalArgumentException("Введите код комнаты"))
+        val ref = db.collection("pvp_rooms").document(code)
+        return try {
+            val snap = ref.get().await()
+            val room = snap.toObject(com.example.data.model.PvpRoom::class.java)
+                ?: return Result.failure(IllegalStateException("Комната $code не найдена"))
+            if (room.hostUid != uid && room.status == "WAITING" && room.guestUid.isBlank()) {
+                ref.update(
+                    mapOf(
+                        "guestUid" to uid,
+                        "guestNick" to guest.nickname.take(20).ifBlank { "Гость" },
+                        "status" to "ACTIVE",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(room.copy(guestUid = uid, guestNick = guest.nickname.take(20), status = "ACTIVE"))
+            } else if (room.hostUid == uid || room.guestUid == uid) {
+                Result.success(room)
+            } else {
+                Result.failure(IllegalStateException("В комнате уже идёт дуэль"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPvpPlayer(
+        roomCode: String,
+        profile: PlayerProfile,
+        x: Float,
+        y: Float,
+        aimAngle: Float,
+        hp: Int,
+        maxHp: Int,
+        armor: Int,
+        maxArmor: Int,
+        shooting: Boolean,
+        alive: Boolean
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            db.collection("pvp_rooms").document(roomCode).collection("players").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+                    "x" to x.toDouble().coerceIn(0.0, 2000.0),
+                    "y" to y.toDouble().coerceIn(0.0, 1600.0),
+                    "aimAngle" to aimAngle.toDouble().coerceIn(-10.0, 10.0),
+                    "hp" to hp.coerceIn(0, 2000).toLong(),
+                    "maxHp" to maxHp.coerceIn(1, 2000).toLong(),
+                    "armor" to armor.coerceIn(0, 1000).toLong(),
+                    "maxArmor" to maxArmor.coerceIn(0, 1000).toLong(),
+                    "weaponId" to profile.equippedWeaponId,
+                    "skinColor" to profile.skinColor,
+                    "hairStyle" to profile.hairStyle.toLong(),
+                    "hairColor" to profile.hairColor,
+                    "outfitColor" to profile.outfitColor,
+                    "shooting" to shooting,
+                    "alive" to alive,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
+            // Non-fatal frame sync error
+        }
+    }
+
+    suspend fun postPvpHitEvent(
+        roomCode: String,
+        targetUid: String,
+        eventType: String,
+        damage: Int,
+        x: Float,
+        y: Float,
+        angle: Float
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        val hitId = "h_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+        try {
+            db.collection("pvp_rooms").document(roomCode).collection("hits").document(hitId).set(
+                mapOf(
+                    "senderUid" to uid,
+                    "targetUid" to targetUid.take(128),
+                    "eventType" to eventType,
+                    "damage" to damage.coerceIn(0, 2000).toLong(),
+                    "shotX" to x.toDouble().coerceIn(0.0, 2000.0),
+                    "shotY" to y.toDouble().coerceIn(0.0, 1600.0),
+                    "shotAngle" to angle.toDouble().coerceIn(-10.0, 10.0),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun updatePvpScore(roomCode: String, hostScore: Long, guestScore: Long, status: String) {
+        try {
+            db.collection("pvp_rooms").document(roomCode).update(
+                mapOf(
+                    "hostScore" to hostScore.coerceIn(0L, 50L),
+                    "guestScore" to guestScore.coerceIn(0L, 50L),
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun leavePvpRoom(roomCode: String, deleteIfHost: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            val ref = db.collection("pvp_rooms").document(roomCode)
+            ref.collection("players").document(uid).delete().await()
+            if (deleteIfHost) {
+                ref.delete().await()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     companion object {
         const val BOOTSTRAP_ADMIN_EMAIL = "ognenuidrakon@gmail.com"
     }

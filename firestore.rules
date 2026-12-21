@@ -430,5 +430,90 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['claimed']);
       allow delete: if isValidId(giftId) && (existing().recipientUid == request.auth.uid || isAdmin());
     }
+
+    // --- REAL-TIME FRIEND PVP DUEL ARENAS ---
+    match /pvp_rooms/{roomCode} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(roomCode) &&
+        incoming().keys().hasAll([
+          'roomCode', 'hostUid', 'hostNick', 'guestUid', 'guestNick',
+          'status', 'hostScore', 'guestScore', 'targetScore', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'roomCode', 'hostUid', 'hostNick', 'guestUid', 'guestNick',
+          'status', 'hostScore', 'guestScore', 'targetScore', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().roomCode == roomCode &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().hostNick is string && incoming().hostNick.size() >= 1 && incoming().hostNick.size() <= 24 &&
+        incoming().guestUid == '' &&
+        incoming().status == 'WAITING' &&
+        incoming().hostScore == 0 &&
+        incoming().guestScore == 0 &&
+        incoming().targetScore is int && incoming().targetScore >= 1 && incoming().targetScore <= 15 &&
+        isValidTimestamp(incoming().createdAt) &&
+        isValidTimestamp(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(roomCode) &&
+        incoming().roomCode == existing().roomCode &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().hostScore is int && incoming().hostScore >= 0 && incoming().hostScore <= 50 &&
+        incoming().guestScore is int && incoming().guestScore >= 0 && incoming().guestScore <= 50 &&
+        incoming().status in ['WAITING', 'ACTIVE', 'FINISHED'] &&
+        isValidTimestamp(incoming().updatedAt) &&
+        (
+          // Guest joins waiting room
+          (existing().status == 'WAITING' && existing().guestUid == '' &&
+            incoming().guestUid == request.auth.uid &&
+            incoming().status == 'ACTIVE' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['guestUid', 'guestNick', 'status', 'updatedAt'])) ||
+          // Host or guest updates score / rematch / status
+          ((request.auth.uid == existing().hostUid || request.auth.uid == existing().guestUid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hostScore', 'guestScore', 'status', 'updatedAt'])) ||
+          isAdmin()
+        );
+      allow delete: if isSignedIn() && isValidId(roomCode) && (
+        existing().hostUid == request.auth.uid ||
+        existing().guestUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      match /players/{userId} {
+        allow get, list: if isSignedIn() && isValidId(roomCode);
+        allow create, update: if isSignedIn() && isValidId(roomCode) && isValidId(userId) && isOwner(userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().x is number && incoming().x >= 0 && incoming().x <= 2000 &&
+          incoming().y is number && incoming().y >= 0 && incoming().y <= 1600 &&
+          incoming().aimAngle is number && incoming().aimAngle >= -10 && incoming().aimAngle <= 10 &&
+          incoming().hp is int && incoming().hp >= 0 && incoming().hp <= 2000 &&
+          incoming().maxHp is int && incoming().maxHp >= 1 && incoming().maxHp <= 2000 &&
+          incoming().armor is int && incoming().armor >= 0 && incoming().armor <= 1000 &&
+          incoming().maxArmor is int && incoming().maxArmor >= 0 && incoming().maxArmor <= 1000 &&
+          incoming().shooting is bool &&
+          incoming().alive is bool &&
+          isValidTimestamp(incoming().updatedAt);
+        allow delete: if isSignedIn() && isValidId(roomCode) && (isOwner(userId) || isAdmin());
+      }
+
+      match /hits/{hitId} {
+        allow get, list: if isSignedIn() && isValidId(roomCode);
+        allow create: if isSignedIn() && isValidId(roomCode) && isValidId(hitId) &&
+          incoming().keys().hasAll([
+            'senderUid', 'targetUid', 'eventType', 'damage', 'shotX', 'shotY', 'shotAngle', 'createdAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'senderUid', 'targetUid', 'eventType', 'damage', 'shotX', 'shotY', 'shotAngle', 'createdAt'
+          ]) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().eventType in ['SHOT', 'HIT', 'KILL'] &&
+          incoming().damage is int && incoming().damage >= 0 && incoming().damage <= 2000 &&
+          incoming().shotX is number && incoming().shotX >= 0 && incoming().shotX <= 2000 &&
+          incoming().shotY is number && incoming().shotY >= 0 && incoming().shotY <= 1600 &&
+          incoming().shotAngle is number && incoming().shotAngle >= -10 && incoming().shotAngle <= 10 &&
+          isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(roomCode) && (existing().senderUid == request.auth.uid || isAdmin());
+      }
+    }
   }
 }
+

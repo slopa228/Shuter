@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Menu
@@ -658,6 +659,7 @@ fun GameScreen(
                     CompactSideDockButton(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
                     CompactSideDockButton(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
                     CompactSideDockButton(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
+                    CompactSideDockButton(Icons.Default.GpsFixed, "ПвП", DangerCrimson) { onNavigate(AppScreen.PVP) }
                     CompactSideDockButton(Icons.Default.EmojiEvents, "Классы и задания", AmberGold, giftCount) { onNavigate(AppScreen.EXTRAS) }
                     CompactSideDockButton(Icons.Default.Face, "Герой", Color.White) { onNavigate(AppScreen.CREATOR) }
                     if (isAdmin) {
@@ -919,6 +921,7 @@ fun GameScreen(
                         HubBarItem(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
                         HubBarItem(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
                         HubBarItem(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
+                        HubBarItem(Icons.Default.GpsFixed, "ПвП", DangerCrimson) { onNavigate(AppScreen.PVP) }
                         HubBarItem(Icons.Default.EmojiEvents, if (giftCount > 0) "Топ+$giftCount" else "Топ", AmberGold) { onNavigate(AppScreen.EXTRAS) }
                         HubBarItem(Icons.Default.Face, "Герой", Color.White) { onNavigate(AppScreen.CREATOR) }
                         if (isAdmin) {
@@ -1017,11 +1020,11 @@ private fun HubBarItem(icon: ImageVector, label: String, color: Color, onClick: 
     Column(
         modifier = Modifier
             .clickable { onClick() }
-            .padding(horizontal = 6.dp, vertical = 8.dp),
+            .padding(horizontal = 3.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(19.dp))
         Spacer(modifier = Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White, fontSize = 10.sp)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White, fontSize = 9.sp, maxLines = 1)
     }
 }
