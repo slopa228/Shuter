@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.LocalExtrasState
@@ -26,15 +27,22 @@ import com.example.game.GameCallbacks
 import com.example.game.GameEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
     CREATOR,
@@ -112,9 +120,24 @@ class GameViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var isInForeground = true
+    private val remoteHeartbeatMap = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    private val heartbeatTickFlow = flow {
+        while (true) {
+            emit(Unit)
+            delay(2_000L)
+        }
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val roomPlayersState: StateFlow<List<RoomPlayer>> = _selectedMapId
-        .flatMapLatest { mapId -> repository.observeRoomPlayers(mapId) }
+    val roomPlayersState: StateFlow<List<RoomPlayer>> = combine(
+        _selectedMapId.flatMapLatest { mapId -> repository.observeRoomPlayers(mapId) },
+        heartbeatTickFlow
+    ) { players, _ ->
+        filterActivePlayers(players)
+    }
         .catch { error ->
             unwrapAndLog(error, "Ошибка синхронизации игроков")
             emit(emptyList())
@@ -318,6 +341,7 @@ class GameViewModel(
         val oldMap = _selectedMapId.value
         val mapDef = GameCatalog.mapById(mapId)
         val profile = profileState.value ?: PlayerProfile(userId = currentUserId)
+        presenceJob?.cancel()
         viewModelScope.launch {
             if (oldMap != mapId) repository.removePlayerPresence(oldMap)
             _selectedMapId.value = mapId
@@ -435,6 +459,7 @@ class GameViewModel(
     }
 
     fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
+        if (!isInForeground || _currentScreen.value != AppScreen.PLAY) return
         val p = profileState.value ?: return
         val mapId = _selectedMapId.value
         gameEngine.allyOnlineCount = roomPlayersState.value.count { it.userId != currentUserId }
@@ -743,7 +768,67 @@ class GameViewModel(
         }
     }
 
+    private fun filterActivePlayers(players: List<RoomPlayer>): List<RoomPlayer> {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        val seenKeys = HashSet<String>(players.size)
+        val result = ArrayList<RoomPlayer>(players.size)
+
+        for (rp in players) {
+            if (rp.userId == currentUserId) {
+                result.add(rp)
+                continue
+            }
+            val key = "${rp.mapId}:${rp.userId}"
+            seenKeys.add(key)
+            val ts = rp.updatedAt
+            val tsKey = if (ts != null) "${ts.seconds}:${ts.nanoseconds}" else "null"
+            val prev = remoteHeartbeatMap[key]
+
+            val isFresh = when {
+                prev == null -> {
+                    val tooOldOnFirstSight = ts != null && (nowWall - ts.toDate().time) > PLAYER_INITIAL_MAX_AGE_MS
+                    if (tooOldOnFirstSight) {
+                        remoteHeartbeatMap[key] = tsKey to (nowElapsed - PLAYER_STALE_TIMEOUT_MS - 1L)
+                        false
+                    } else {
+                        remoteHeartbeatMap[key] = tsKey to nowElapsed
+                        true
+                    }
+                }
+                prev.first != tsKey -> {
+                    remoteHeartbeatMap[key] = tsKey to nowElapsed
+                    true
+                }
+                else -> (nowElapsed - prev.second) < PLAYER_STALE_TIMEOUT_MS
+            }
+            if (isFresh) result.add(rp)
+        }
+        remoteHeartbeatMap.keys.retainAll(seenKeys)
+        return result
+    }
+
+    fun onAppForeground() {
+        isInForeground = true
+    }
+
+    fun leaveCurrentPresence() {
+        isInForeground = false
+        presenceJob?.cancel()
+        bossSyncJob?.cancel()
+        val mapId = _selectedMapId.value
+        cleanupScope.launch {
+            repository.removePlayerPresence(mapId)
+        }
+    }
+
     override fun onCleared() {
+        leaveCurrentPresence()
         super.onCleared()
+    }
+
+    companion object {
+        private const val PLAYER_STALE_TIMEOUT_MS = 6_000L
+        private const val PLAYER_INITIAL_MAX_AGE_MS = 25_000L
     }
 }
