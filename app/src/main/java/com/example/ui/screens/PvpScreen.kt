@@ -439,7 +439,12 @@ private fun PvpArenaView(
                     val (chX, chY) = engine.computeCrosshairPoint(maxRange = 390f)
                     val gunStartX = engine.playerX + cos(engine.aimAngle) * 18f
                     val gunStartY = engine.playerY + sin(engine.aimAngle) * 18f
-                    val sightColor = if (firing) DangerCrimson else AmberGold
+                    val sightColor = when {
+                        firing -> DangerCrimson
+                        engine.autoAimEnabled -> DangerCrimson
+                        engine.wallbangEnabled -> ElectricCyan
+                        else -> AmberGold
+                    }
                     drawLine(
                         color = sightColor.copy(alpha = 0.55f),
                         start = Offset(gunStartX, gunStartY),
@@ -579,10 +584,14 @@ private fun PvpArenaView(
                         color = AmberGold,
                         fontSize = 14.sp
                     )
+                    val ownerFlags = buildString {
+                        if (engine.autoAimEnabled) append(" • АИМ")
+                        if (engine.wallbangEnabled) append(" • СТЕНЫ")
+                    }
                     Text(
-                        text = if (isBotMode) "ПвП с прицелом • Бот (до ${engine.targetScore})" else "Комната $roomCode • до ${engine.targetScore}",
+                        text = (if (isBotMode) "ПвП с прицелом • Бот (до ${engine.targetScore})" else "Комната $roomCode • до ${engine.targetScore}") + ownerFlags,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = SlateBorder,
+                        color = if (ownerFlags.isNotEmpty()) ElectricCyan else SlateBorder,
                         fontSize = 10.sp
                     )
                 }

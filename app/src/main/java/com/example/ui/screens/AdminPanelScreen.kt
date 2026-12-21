@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.PlayerProfile
 import com.example.ui.AdminPlayerDetails
@@ -74,7 +76,10 @@ import com.example.ui.theme.VoidBg
 @Composable
 fun AdminPanelScreen(
     isAdmin: Boolean,
+    isOwner: Boolean,
     godMode: Boolean,
+    pvpAutoAim: Boolean,
+    pvpWallbang: Boolean,
     currentUserId: String,
     players: List<PlayerProfile>,
     logs: List<AdminAuditLog>,
@@ -88,6 +93,8 @@ fun AdminPanelScreen(
     onToggleBan: (PlayerProfile) -> Unit,
     onToggleAdminRole: (PlayerProfile, Boolean) -> Unit,
     onToggleGodMode: () -> Unit,
+    onTogglePvpAutoAim: () -> Unit,
+    onTogglePvpWallbang: () -> Unit,
     onWipeMap: () -> Unit,
     onGiveAdminWeapon: () -> Unit
 ) {
@@ -197,6 +204,40 @@ fun AdminPanelScreen(
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("ВЫДАТЬ «ЖНЕЦ КАРТЫ» (УБИВАЕТ ВСЕХ)", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+                if (isOwner) {
+                    Text(
+                        "ТОЛЬКО ДЛЯ ВЛАДЕЛЬЦА (ПвП)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan,
+                        fontSize = 11.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onTogglePvpAutoAim,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (pvpAutoAim) DangerCrimson else SlateSurface,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_pvp_aim_button")
+                        ) {
+                            Icon(Icons.Default.GpsFixed, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (pvpAutoAim) "АИМ: ВКЛ" else "ПвП АИМ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = onTogglePvpWallbang,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (pvpWallbang) ElectricCyan else SlateSurface,
+                                contentColor = if (pvpWallbang) VoidBg else Color.White
+                            ),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_pvp_wallbang_button")
+                        ) {
+                            Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (pvpWallbang) "СТЕНЫ: ПРОБ." else "СКВОЗЬ СТЕНЫ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
         }

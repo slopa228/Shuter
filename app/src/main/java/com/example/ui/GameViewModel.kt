@@ -86,8 +86,17 @@ class GameViewModel(
     private val _isAdmin = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
 
+    private val _isOwner = MutableStateFlow(false)
+    val isOwner: StateFlow<Boolean> = _isOwner.asStateFlow()
+
     private val _godMode = MutableStateFlow(false)
     val godMode: StateFlow<Boolean> = _godMode.asStateFlow()
+
+    private val _pvpAutoAim = MutableStateFlow(false)
+    val pvpAutoAim: StateFlow<Boolean> = _pvpAutoAim.asStateFlow()
+
+    private val _pvpWallbang = MutableStateFlow(false)
+    val pvpWallbang: StateFlow<Boolean> = _pvpWallbang.asStateFlow()
 
     private val _isInitializing = MutableStateFlow(true)
     val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
@@ -463,6 +472,7 @@ class GameViewModel(
             } else if (initRes.isFailure) {
                 showMessage("Ошибка создания профиля: ${initRes.exceptionOrNull()?.localizedMessage}")
             }
+            _isOwner.value = repository.isOwnerAccount()
             _isAdmin.value = withTimeoutOrNull(2_500L) { repository.checkAdminAccess() } ?: false
             withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(_selectedMapId.value) }
             val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
@@ -1205,6 +1215,22 @@ class GameViewModel(
             gameEngine.alive = true
         }
         showMessage(if (next) "Неуязвимость ВКЛЮЧЕНА" else "Неуязвимость ВЫКЛЮЧЕНА")
+    }
+
+    fun togglePvpAutoAim() {
+        if (!_isOwner.value) return
+        val next = !_pvpAutoAim.value
+        _pvpAutoAim.value = next
+        pvpEngine.autoAimEnabled = next
+        showMessage(if (next) "ПвП Аим: ВКЛЮЧЁН" else "ПвП Аим: ВЫКЛЮЧЕН")
+    }
+
+    fun togglePvpWallbang() {
+        if (!_isOwner.value) return
+        val next = !_pvpWallbang.value
+        _pvpWallbang.value = next
+        pvpEngine.wallbangEnabled = next
+        showMessage(if (next) "ПвП Сквозь стены: ВКЛЮЧЕНО" else "ПвП Сквозь стены: ВЫКЛЮЧЕНО")
     }
 
     fun adminWipeMap() {

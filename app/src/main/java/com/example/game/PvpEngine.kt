@@ -28,7 +28,8 @@ data class PvpBullet(
     val color: Long,
     val fromLocal: Boolean,
     val radius: Float = 5.5f,
-    var life: Float = 1.6f
+    var life: Float = 1.6f,
+    val ignoreWalls: Boolean = false
 )
 
 data class PvpOpponent(
@@ -72,6 +73,9 @@ class PvpEngine(
     var opponentScore = 0
     var matchFinished = false
     var localWon = false
+    // Owner-only admin toggles (strictly gated by ognenuidrakon@gmail.com)
+    var autoAimEnabled = false
+    var wallbangEnabled = false
 
     // Local player state
     var playerX = 180f
@@ -253,10 +257,18 @@ class PvpEngine(
 
     /** Raycasts from (playerX, playerY) along aimAngle to place the tactical crosshair accurately before walls. */
     fun computeCrosshairPoint(maxRange: Float = 360f): Pair<Float, Float> {
+        if (autoAimEnabled && opponent.alive) {
+            return opponent.x to opponent.y
+        }
         val desired = (maxRange * aimDistRatio.coerceIn(0.28f, 1.0f)).coerceAtLeast(70f)
-        val step = 12f
         val dx = cos(aimAngle)
         val dy = sin(aimAngle)
+        if (wallbangEnabled) {
+            val tx = (playerX + dx * desired).coerceIn(22f, arenaWidth - 22f)
+            val ty = (playerY + dy * desired).coerceIn(22f, arenaHeight - 22f)
+            return tx to ty
+        }
+        val step = 12f
         var dist = 24f
         while (dist < desired) {
             val px = playerX + dx * dist
@@ -312,11 +324,15 @@ class PvpEngine(
 
         if (matchFinished) return
 
-        // Manual crosshair orientation (NO auto-aim in PvP!)
-        val aMag = hypot(aimX, aimY)
-        if (aimActive && aMag > 0.14f) {
-            aimAngle = atan2(aimY, aimX)
-            aimDistRatio = (aMag * 1.15f).coerceIn(0.32f, 1.0f)
+        // Manual crosshair orientation by default; owner-only auto-aim locks onto opponent when enabled
+        if (autoAimEnabled && opponent.alive) {
+            aimAngle = atan2(opponent.y - playerY, opponent.x - playerX)
+        } else {
+            val aMag = hypot(aimX, aimY)
+            if (aimActive && aMag > 0.14f) {
+                aimAngle = atan2(aimY, aimX)
+                aimDistRatio = (aMag * 1.15f).coerceIn(0.32f, 1.0f)
+            }
         }
 
         if (!alive) {
@@ -373,13 +389,15 @@ class PvpEngine(
             else -> weapon.damage
         }
         val dmg = (fairBaseDmg * (1f + profile.damageUpgrade.toInt() * 0.04f)).toInt().coerceIn(8, 82)
-        val halfSpread = weapon.spreadDeg.coerceAtMost(14f) * (PI.toFloat() / 180f)
+        val halfSpread = if (autoAimEnabled) 0f else weapon.spreadDeg.coerceAtMost(14f) * (PI.toFloat() / 180f)
         repeat(weapon.pellets) { pIdx ->
-            val offset = if (weapon.pellets > 1) {
+            val offset = if (weapon.pellets > 1 && halfSpread > 0f) {
                 val t = (pIdx.toFloat() / (weapon.pellets - 1)) - 0.5f
                 t * halfSpread * 2f
-            } else {
+            } else if (halfSpread > 0f) {
                 (Random.nextFloat() - 0.5f) * halfSpread * 0.5f
+            } else {
+                0f
             }
             val a = aimAngle + offset
             bullets.add(
@@ -391,7 +409,9 @@ class PvpEngine(
                     damage = dmg,
                     color = weapon.bulletColor,
                     fromLocal = true,
-                    radius = 5.5f
+                    radius = 5.5f,
+                    life = if (wallbangEnabled) 2.4f else 1.6f,
+                    ignoreWalls = wallbangEnabled
                 )
             )
         }
@@ -469,7 +489,7 @@ class PvpEngine(
             val nx = b.x + b.vx * dt
             val ny = b.y + b.vy * dt
             val life = b.life - dt
-            if (life <= 0f || nx < 16f || ny < 16f || nx > arenaWidth - 16f || ny > arenaHeight - 16f || hitsWall(nx, ny, b.radius)) {
+            if (life <= 0f || nx < 16f || ny < 16f || nx > arenaWidth - 16f || ny > arenaHeight - 16f || (!b.ignoreWalls && hitsWall(nx, ny, b.radius))) {
                 spawnBurst(b.x, b.y, b.color, 4)
                 iter.remove()
                 continue

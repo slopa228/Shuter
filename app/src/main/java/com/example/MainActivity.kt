@@ -174,7 +174,10 @@ private fun AuthenticatedGameHost(
     val leaderboard by viewModel.leaderboardState.collectAsStateWithLifecycle()
     val incomingGifts by viewModel.incomingGiftsState.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val isOwner by viewModel.isOwner.collectAsStateWithLifecycle()
     val godMode by viewModel.godMode.collectAsStateWithLifecycle()
+    val pvpAutoAim by viewModel.pvpAutoAim.collectAsStateWithLifecycle()
+    val pvpWallbang by viewModel.pvpWallbang.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
     val explorationMap by viewModel.explorationMap.collectAsStateWithLifecycle()
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
@@ -314,7 +317,10 @@ private fun AuthenticatedGameHost(
                 )
                 AppScreen.ADMIN -> AdminPanelScreen(
                     isAdmin = isAdmin,
+                    isOwner = isOwner,
                     godMode = godMode,
+                    pvpAutoAim = pvpAutoAim,
+                    pvpWallbang = pvpWallbang,
                     currentUserId = currentUserId,
                     players = adminPlayers,
                     logs = adminLogs,
@@ -328,6 +334,8 @@ private fun AuthenticatedGameHost(
                     onToggleBan = { viewModel.adminToggleBan(it) },
                     onToggleAdminRole = { target, makeAdmin -> viewModel.adminToggleAdminRole(target, makeAdmin) },
                     onToggleGodMode = { viewModel.toggleGodMode() },
+                    onTogglePvpAutoAim = { viewModel.togglePvpAutoAim() },
+                    onTogglePvpWallbang = { viewModel.togglePvpWallbang() },
                     onWipeMap = { viewModel.adminWipeMap() },
                     onGiveAdminWeapon = { viewModel.adminGiveMapWipeWeapon() }
                 )

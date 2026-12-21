@@ -58,6 +58,11 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    fun isOwnerAccount(): Boolean {
+        val user = auth.currentUser ?: return false
+        return user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
+    }
+
     // --- PROFILE & INITIAL REGISTRATION ---
     suspend fun ensurePlayerExists(
         nickname: String,
