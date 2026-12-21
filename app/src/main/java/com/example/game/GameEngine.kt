@@ -94,6 +94,7 @@ data class Bullet(
     val piercing: Boolean = false,
     val frostSlow: Boolean = false,
     val oneShot: Boolean = false,
+    val ignoreWalls: Boolean = false,
     val hitIds: MutableSet<Int> = mutableSetOf()
 )
 
@@ -178,6 +179,11 @@ class GameEngine(private val callbacks: GameCallbacks) {
     var nearbyChestId: String? = null
     var lastWeaponId = "rusty_pistol"
     var godMode = false
+    // Owner-only superpowers (strictly gated by ognenuidrakon@gmail.com)
+    var ownerNoclip = false
+    var ownerSuperSpeed = false
+    var ownerRapidFire = false
+    var ownerWallbang = false
     var frameTick = 0L
 
     // Hero class & active Ultimate state
@@ -533,6 +539,51 @@ class GameEngine(private val callbacks: GameCallbacks) {
         return killed
     }
 
+    fun teleportToBoss(): Boolean {
+        if (!boss.alive) return false
+        spawnBurst(playerX, playerY, 0xFF00E5FFL, 18)
+        val rawX = boss.x - 110f
+        val rawY = boss.y + 40f
+        val target = if (ownerNoclip) {
+            rawX.coerceIn(38f, mapDef.worldSize - 38f) to rawY.coerceIn(38f, mapDef.worldSize - 38f)
+        } else {
+            resolveCircleWalls(rawX, rawY, 18f)
+        }
+        playerX = target.first
+        playerY = target.second
+        spawnBurst(playerX, playerY, 0xFF00E5FFL, 22)
+        floatingTexts.add(FloatingText(playerX, playerY - 36f, "БЛИНК К БОССУ!", 0xFF00E5FFL, 1.1f))
+        markExplored(playerX, playerY)
+        return true
+    }
+
+    fun fullHealOwner() {
+        alive = true
+        respawnTimer = 0f
+        hp = maxHp
+        armor = maxArmor
+        ammoInMag = maxAmmo
+        reloadTimer = 0f
+        spawnBurst(playerX, playerY, 0xFF65A30DL, 20)
+        floatingTexts.add(FloatingText(playerX, playerY - 36f, "FULL HP + БРОНЯ!", 0xFF65A30DL, 1.2f))
+    }
+
+    fun spawnGoldenBossNow() {
+        val gHp = (mapDef.bossMaxHp * 1.25f).toInt()
+        boss = BossEntity(
+            x = mapDef.bossSpawnX,
+            y = mapDef.bossSpawnY,
+            hp = gHp,
+            maxHp = gHp,
+            alive = true,
+            phase = 1,
+            dirtySync = true,
+            isGolden = true
+        )
+        spawnBurst(boss.x, boss.y, 0xFFFFB800L, 36)
+        floatingTexts.add(FloatingText(playerX, playerY - 46f, "ЗОЛОТОЙ БОСС ПРИЗВАН!", 0xFFFFB800L, 1.6f))
+    }
+
     private fun enemyCoinReward(kind: EnemyKind): Int {
         val base = when (kind) {
             EnemyKind.TANK -> 42 + mapDef.difficulty * 12
@@ -689,11 +740,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
             val mag = hypot(joyX, joyY)
             isMoving = mag > 0.08f
             if (isMoving) {
-                val speed = profile.moveSpeed
+                val speed = profile.moveSpeed * (if (ownerSuperSpeed) 2.2f else 1f)
                 val nx = joyX / max(1f, mag)
                 val ny = joyY / max(1f, mag)
-                moveWithCollision(nx * speed * dt, ny * speed * dt, 18f)
-                walkCycle += dt * 11f
+                if (ownerNoclip) {
+                    playerX = (playerX + nx * speed * dt).coerceIn(38f, mapDef.worldSize - 38f)
+                    playerY = (playerY + ny * speed * dt).coerceIn(38f, mapDef.worldSize - 38f)
+                } else {
+                    moveWithCollision(nx * speed * dt, ny * speed * dt, 18f)
+                }
+                walkCycle += dt * (if (ownerSuperSpeed) 18f else 11f)
                 if (!isFiring && !hasManualAim) {
                     aimAngle = atan2(ny, nx)
                 }
@@ -805,15 +861,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
 
         // Shooting with optional manual twin-stick aim OR smart auto-aim
         val effectiveFiring = isFiring || hasManualAim
-        if (effectiveFiring && reloadTimer <= 0f && fireCooldown <= 0f) {
-            if (ammoInMag <= 0 && rageTimer <= 0f) {
+        if (effectiveFiring && (reloadTimer <= 0f || ownerRapidFire) && fireCooldown <= 0f) {
+            if (ammoInMag <= 0 && rageTimer <= 0f && !ownerRapidFire) {
                 reloadTimer = weapon.reloadSec
             } else if (weapon.mapWipe) {
                 wipeAllOnMap()
-                if (rageTimer <= 0f) ammoInMag--
-                fireCooldown = if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
+                if (rageTimer <= 0f && !ownerRapidFire) ammoInMag--
+                fireCooldown = if (ownerRapidFire) (weapon.fireCooldownSec * 0.35f).coerceAtLeast(0.06f)
+                else if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
                 muzzleFlash = 0.2f
-                if (ammoInMag == 0) reloadTimer = weapon.reloadSec
+                if (ammoInMag == 0 && !ownerRapidFire) reloadTimer = weapon.reloadSec
                 if (shotEventThrottle <= 0f) {
                     shotEventThrottle = 0.45f
                     callbacks.onPlayerShot(playerX, playerY, aimAngle, weapon.id)
@@ -841,17 +898,20 @@ class GameEngine(private val callbacks: GameCallbacks) {
                             color = weapon.bulletColor,
                             fromPlayer = true,
                             radius = if (weapon.oneShot) 9.5f else if (weapon.piercing) 7f else 5f,
-                            piercing = weapon.piercing,
+                            life = if (ownerWallbang) 2.3f else 1.6f,
+                            piercing = weapon.piercing || ownerWallbang,
                             frostSlow = weapon.frostSlow,
-                            oneShot = weapon.oneShot
+                            oneShot = weapon.oneShot,
+                            ignoreWalls = ownerWallbang
                         )
                     )
                 }
-                if (rageTimer <= 0f) ammoInMag--
-                fireCooldown = if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
+                if (rageTimer <= 0f && !ownerRapidFire) ammoInMag--
+                fireCooldown = if (ownerRapidFire) (weapon.fireCooldownSec * 0.35f).coerceAtLeast(0.06f)
+                else if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
                 muzzleFlash = if (weapon.oneShot) 0.14f else 0.09f
                 screenShake = max(screenShake, if (weapon.oneShot) 7.5f else if (weapon.pellets > 1) 4.5f else 2.2f)
-                if (ammoInMag == 0 && rageTimer <= 0f) reloadTimer = weapon.reloadSec
+                if (ammoInMag == 0 && rageTimer <= 0f && !ownerRapidFire) reloadTimer = weapon.reloadSec
                 if (shotEventThrottle <= 0f) {
                     shotEventThrottle = 0.45f
                     callbacks.onPlayerShot(playerX, playerY, targetAngle, weapon.id)
@@ -1114,7 +1174,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
             val nx = b.x + b.vx * dt
             val ny = b.y + b.vy * dt
             val nextLife = b.life - dt
-            if (nextLife <= 0f || nx < 16f || ny < 16f || nx > mapDef.worldSize - 16f || ny > mapDef.worldSize - 16f || hitsWall(nx, ny, b.radius)) {
+            if (nextLife <= 0f || nx < 16f || ny < 16f || nx > mapDef.worldSize - 16f || ny > mapDef.worldSize - 16f || (!b.ignoreWalls && hitsWall(nx, ny, b.radius))) {
                 spawnBurst(b.x, b.y, b.color, 4)
                 iter.remove()
                 continue

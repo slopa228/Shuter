@@ -587,6 +587,11 @@ private fun PvpArenaView(
                     val ownerFlags = buildString {
                         if (engine.autoAimEnabled) append(" • АИМ")
                         if (engine.wallbangEnabled) append(" • СТЕНЫ")
+                        if (engine.noclipEnabled) append(" • НОКЛИП")
+                        if (engine.superSpeedEnabled) append(" • ×2")
+                        if (engine.rapidFireEnabled) append(" • ∞")
+                        if (engine.oneShotEnabled) append(" • ВАНШОТ")
+                        if (engine.godModeEnabled) append(" • ЩИТ")
                     }
                     Text(
                         text = (if (isBotMode) "ПвП с прицелом • Бот (до ${engine.targetScore})" else "Комната $roomCode • до ${engine.targetScore}") + ownerFlags,
@@ -722,8 +727,12 @@ private fun PvpArenaView(
                         modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
                     ) {
                         Text(
-                            text = if (engine.reloadTimer > 0f) "Перезарядка..." else "${weapon.name}  ${engine.ammoInMag}/${engine.maxAmmo}",
-                            color = if (engine.reloadTimer > 0f) AmberGold else Color.White,
+                            text = when {
+                                engine.rapidFireEnabled -> "${weapon.name}  ∞"
+                                engine.reloadTimer > 0f -> "Перезарядка..."
+                                else -> "${weapon.name}  ${engine.ammoInMag}/${engine.maxAmmo}"
+                            },
+                            color = if (engine.rapidFireEnabled) ElectricCyan else if (engine.reloadTimer > 0f) AmberGold else Color.White,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )

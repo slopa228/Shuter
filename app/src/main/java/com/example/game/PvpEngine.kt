@@ -76,6 +76,11 @@ class PvpEngine(
     // Owner-only admin toggles (strictly gated by ognenuidrakon@gmail.com)
     var autoAimEnabled = false
     var wallbangEnabled = false
+    var noclipEnabled = false
+    var superSpeedEnabled = false
+    var rapidFireEnabled = false
+    var oneShotEnabled = false
+    var godModeEnabled = false
 
     // Local player state
     var playerX = 180f
@@ -187,6 +192,42 @@ class PvpEngine(
         spawnBurst(playerX, playerY, 0xFF65A30DL, 10)
     }
 
+    fun fullHealOwner() {
+        alive = true
+        respawnTimer = 0f
+        hp = maxHp
+        armor = maxArmor
+        ammoInMag = maxAmmo
+        reloadTimer = 0f
+        floatingTexts.add(FloatingText(playerX, playerY - 32f, "FULL HP!", 0xFF65A30DL))
+        spawnBurst(playerX, playerY, 0xFF65A30DL, 18)
+    }
+
+    fun teleportToOpponent(): Boolean {
+        if (!opponent.alive) return false
+        spawnBurst(playerX, playerY, 0xFF00E5FFL, 16)
+        val rawX = opponent.x + (if (playerX < opponent.x) -58f else 58f)
+        val rawY = opponent.y
+        val target = if (noclipEnabled) {
+            rawX.coerceIn(38f, arenaWidth - 38f) to rawY.coerceIn(38f, arenaHeight - 38f)
+        } else {
+            resolveCircleWalls(rawX, rawY, 18f)
+        }
+        playerX = target.first
+        playerY = target.second
+        spawnBurst(playerX, playerY, 0xFF00E5FFL, 20)
+        floatingTexts.add(FloatingText(playerX, playerY - 34f, "БЛИНК!", 0xFF00E5FFL))
+        return true
+    }
+
+    fun winMatchInstant() {
+        if (matchFinished) return
+        localScore = targetScore
+        matchFinished = true
+        localWon = true
+        onMatchEnded(true)
+    }
+
     fun applyRemoteOpponent(remote: PvpPlayerState) {
         if (isBotMode) return
         val nx = remote.x.toFloat().coerceIn(38f, arenaWidth - 38f)
@@ -230,9 +271,9 @@ class PvpEngine(
         )
     }
 
-    fun applyIncomingDamage(rawDamage: Int, profile: PlayerProfile) {
-        if (!alive || matchFinished || respawnInvuln > 0f) return
-        val dmg = rawDamage.coerceIn(1, 95)
+    fun applyIncomingDamage(rawDamage: Int, profile: PlayerProfile, allowLethal: Boolean = false) {
+        if (!alive || matchFinished || respawnInvuln > 0f || godModeEnabled) return
+        val dmg = rawDamage.coerceIn(1, if (allowLethal) 999 else 95)
         val armorAbsorb = if (armor > 0) min(armor, (dmg * 0.55f).toInt().coerceAtLeast(1)) else 0
         armor -= armorAbsorb
         val hpLoss = dmg - armorAbsorb
@@ -344,11 +385,16 @@ class PvpEngine(
             val mMag = hypot(moveX, moveY)
             isMoving = mMag > 0.08f
             if (isMoving) {
-                val spd = profile.moveSpeed.coerceIn(220f, 340f)
+                val spd = profile.moveSpeed.coerceIn(220f, 340f) * (if (superSpeedEnabled) 2.2f else 1f)
                 val nx = moveX / max(1f, mMag)
                 val ny = moveY / max(1f, mMag)
-                movePlayerWithCollision(nx * spd * dt, ny * spd * dt, 18f)
-                walkCycle += dt * 11f
+                if (noclipEnabled) {
+                    playerX = (playerX + nx * spd * dt).coerceIn(38f, arenaWidth - 38f)
+                    playerY = (playerY + ny * spd * dt).coerceIn(38f, arenaHeight - 38f)
+                } else {
+                    movePlayerWithCollision(nx * spd * dt, ny * spd * dt, 18f)
+                }
+                walkCycle += dt * (if (superSpeedEnabled) 18f else 11f)
             }
 
             // Reload & firing along exact manual crosshair angle
@@ -365,8 +411,8 @@ class PvpEngine(
             }
             if (fireCooldown > 0f) fireCooldown -= dt
 
-            if (isFiring && reloadTimer <= 0f && fireCooldown <= 0f) {
-                if (ammoInMag <= 0) {
+            if (isFiring && (reloadTimer <= 0f || rapidFireEnabled) && fireCooldown <= 0f) {
+                if (ammoInMag <= 0 && !rapidFireEnabled) {
                     reloadTimer = weapon.reloadSec
                 } else {
                     fireLocalWeapon(weapon.id, profile)
@@ -388,7 +434,8 @@ class PvpEngine(
             weapon.damage > 70 -> 60
             else -> weapon.damage
         }
-        val dmg = (fairBaseDmg * (1f + profile.damageUpgrade.toInt() * 0.04f)).toInt().coerceIn(8, 82)
+        val dmg = if (oneShotEnabled) 999
+        else (fairBaseDmg * (1f + profile.damageUpgrade.toInt() * 0.04f)).toInt().coerceIn(8, 82)
         val halfSpread = if (autoAimEnabled) 0f else weapon.spreadDeg.coerceAtMost(14f) * (PI.toFloat() / 180f)
         repeat(weapon.pellets) { pIdx ->
             val offset = if (weapon.pellets > 1 && halfSpread > 0f) {
@@ -407,19 +454,20 @@ class PvpEngine(
                     vx = cos(a) * weapon.bulletSpeed.coerceIn(660f, 1150f),
                     vy = sin(a) * weapon.bulletSpeed.coerceIn(660f, 1150f),
                     damage = dmg,
-                    color = weapon.bulletColor,
+                    color = if (oneShotEnabled) 0xFFFF1744L else weapon.bulletColor,
                     fromLocal = true,
-                    radius = 5.5f,
+                    radius = if (oneShotEnabled) 8.5f else 5.5f,
                     life = if (wallbangEnabled) 2.4f else 1.6f,
                     ignoreWalls = wallbangEnabled
                 )
             )
         }
-        ammoInMag--
-        fireCooldown = weapon.fireCooldownSec.coerceAtLeast(0.11f)
+        if (!rapidFireEnabled) ammoInMag--
+        fireCooldown = if (rapidFireEnabled) (weapon.fireCooldownSec * 0.35f).coerceAtLeast(0.06f)
+        else weapon.fireCooldownSec.coerceAtLeast(0.11f)
         muzzleFlash = 0.09f
         screenShake = max(screenShake, 2.5f)
-        if (ammoInMag == 0) reloadTimer = weapon.reloadSec
+        if (ammoInMag == 0 && !rapidFireEnabled) reloadTimer = weapon.reloadSec
         onLocalShot(playerX, playerY, aimAngle)
     }
 

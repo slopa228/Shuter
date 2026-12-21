@@ -176,8 +176,7 @@ private fun AuthenticatedGameHost(
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val isOwner by viewModel.isOwner.collectAsStateWithLifecycle()
     val godMode by viewModel.godMode.collectAsStateWithLifecycle()
-    val pvpAutoAim by viewModel.pvpAutoAim.collectAsStateWithLifecycle()
-    val pvpWallbang by viewModel.pvpWallbang.collectAsStateWithLifecycle()
+    val ownerPowers by viewModel.ownerPowers.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
     val explorationMap by viewModel.explorationMap.collectAsStateWithLifecycle()
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
@@ -319,8 +318,7 @@ private fun AuthenticatedGameHost(
                     isAdmin = isAdmin,
                     isOwner = isOwner,
                     godMode = godMode,
-                    pvpAutoAim = pvpAutoAim,
-                    pvpWallbang = pvpWallbang,
+                    ownerPowers = ownerPowers,
                     currentUserId = currentUserId,
                     players = adminPlayers,
                     logs = adminLogs,
@@ -336,6 +334,15 @@ private fun AuthenticatedGameHost(
                     onToggleGodMode = { viewModel.toggleGodMode() },
                     onTogglePvpAutoAim = { viewModel.togglePvpAutoAim() },
                     onTogglePvpWallbang = { viewModel.togglePvpWallbang() },
+                    onToggleNoclip = { viewModel.toggleOwnerNoclip() },
+                    onToggleSuperSpeed = { viewModel.toggleOwnerSuperSpeed() },
+                    onToggleRapidFire = { viewModel.toggleOwnerRapidFire() },
+                    onTogglePvpOneShot = { viewModel.togglePvpOneShot() },
+                    onTogglePvpGodMode = { viewModel.togglePvpGodMode() },
+                    onOwnerTeleport = { viewModel.ownerTeleportToTarget() },
+                    onOwnerFullHeal = { viewModel.ownerFullHeal() },
+                    onOwnerGoldenBoss = { viewModel.ownerSpawnGoldenBoss() },
+                    onOwnerInstantPvpWin = { viewModel.ownerInstantPvpWin() },
                     onWipeMap = { viewModel.adminWipeMap() },
                     onGiveAdminWeapon = { viewModel.adminGiveMapWipeWeapon() }
                 )

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.PlayerProfile
 import com.example.ui.AdminPlayerDetails
+import com.example.ui.OwnerPowersState
 import com.example.ui.components.PixelCharacterPreview
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.DangerCrimson
@@ -78,8 +79,7 @@ fun AdminPanelScreen(
     isAdmin: Boolean,
     isOwner: Boolean,
     godMode: Boolean,
-    pvpAutoAim: Boolean,
-    pvpWallbang: Boolean,
+    ownerPowers: OwnerPowersState,
     currentUserId: String,
     players: List<PlayerProfile>,
     logs: List<AdminAuditLog>,
@@ -95,6 +95,15 @@ fun AdminPanelScreen(
     onToggleGodMode: () -> Unit,
     onTogglePvpAutoAim: () -> Unit,
     onTogglePvpWallbang: () -> Unit,
+    onToggleNoclip: () -> Unit,
+    onToggleSuperSpeed: () -> Unit,
+    onToggleRapidFire: () -> Unit,
+    onTogglePvpOneShot: () -> Unit,
+    onTogglePvpGodMode: () -> Unit,
+    onOwnerTeleport: () -> Unit,
+    onOwnerFullHeal: () -> Unit,
+    onOwnerGoldenBoss: () -> Unit,
+    onOwnerInstantPvpWin: () -> Unit,
     onWipeMap: () -> Unit,
     onGiveAdminWeapon: () -> Unit
 ) {
@@ -216,26 +225,26 @@ fun AdminPanelScreen(
                         Button(
                             onClick = onTogglePvpAutoAim,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (pvpAutoAim) DangerCrimson else SlateSurface,
+                                containerColor = if (ownerPowers.pvpAutoAim) DangerCrimson else SlateSurface,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier.weight(1f).height(48.dp).testTag("admin_pvp_aim_button")
                         ) {
                             Icon(Icons.Default.GpsFixed, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (pvpAutoAim) "АИМ: ВКЛ" else "ПвП АИМ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 12.sp)
+                            Text(if (ownerPowers.pvpAutoAim) "АИМ: ВКЛ" else "ПвП АИМ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 12.sp)
                         }
                         Button(
                             onClick = onTogglePvpWallbang,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (pvpWallbang) ElectricCyan else SlateSurface,
-                                contentColor = if (pvpWallbang) VoidBg else Color.White
+                                containerColor = if (ownerPowers.wallbang) ElectricCyan else SlateSurface,
+                                contentColor = if (ownerPowers.wallbang) VoidBg else Color.White
                             ),
                             modifier = Modifier.weight(1f).height(48.dp).testTag("admin_pvp_wallbang_button")
                         ) {
                             Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (pvpWallbang) "СТЕНЫ: ПРОБ." else "СКВОЗЬ СТЕНЫ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                            Text(if (ownerPowers.wallbang) "СТЕНЫ: ПРОБ." else "СКВОЗЬ СТЕНЫ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
                         }
                     }
                 }
@@ -247,6 +256,9 @@ fun AdminPanelScreen(
         TabRow(selectedTabIndex = activeTab, containerColor = SlateSurface, contentColor = EpicViolet) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Игроки") })
             Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Журнал") })
+            if (isOwner) {
+                Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Владелец", color = AmberGold) })
+            }
         }
 
         if (activeTab == 0) {
@@ -311,7 +323,7 @@ fun AdminPanelScreen(
                     item { Spacer(modifier = Modifier.height(20.dp)) }
                 }
             }
-        } else {
+        } else if (activeTab == 1) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -335,6 +347,134 @@ fun AdminPanelScreen(
                         }
                     }
                 }
+            }
+        } else if (isOwner) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Text(
+                        "ЭКСКЛЮЗИВ ВЛАДЕЛЬЦА (ПвП + ПвЕ)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AmberGold
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Авто-аим в ПвП",
+                        subtitle = "Прицел и лазер сами наводятся на соперника, без разброса",
+                        active = ownerPowers.pvpAutoAim,
+                        accent = DangerCrimson,
+                        tag = "owner_toggle_aim",
+                        onToggle = onTogglePvpAutoAim
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Огонь сквозь стены",
+                        subtitle = "Ваши пули и лазер проходят сквозь стены в ПвП и ПвЕ",
+                        active = ownerPowers.wallbang,
+                        accent = ElectricCyan,
+                        tag = "owner_toggle_wallbang",
+                        onToggle = onTogglePvpWallbang
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Ноклип (ходьба сквозь стены)",
+                        subtitle = "Свободно проходите сквозь любые здания и укрытия",
+                        active = ownerPowers.noclip,
+                        accent = EpicViolet,
+                        tag = "owner_toggle_noclip",
+                        onToggle = onToggleNoclip
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Супер-скорость ×2.2",
+                        subtitle = "Молниеносный бег по всей карте и арене ПвП",
+                        active = ownerPowers.superSpeed,
+                        accent = AmberGold,
+                        tag = "owner_toggle_speed",
+                        onToggle = onToggleSuperSpeed
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Скорострел + ∞ патроны",
+                        subtitle = "Без перезарядки и в 2.5 раза быстрее стрельба везде",
+                        active = ownerPowers.rapidFire,
+                        accent = EmeraldHp,
+                        tag = "owner_toggle_rapid",
+                        onToggle = onToggleRapidFire
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Ваншот в ПвП",
+                        subtitle = "Один выстрел сносит соперника, красные трассеры",
+                        active = ownerPowers.pvpOneShot,
+                        accent = DangerCrimson,
+                        tag = "owner_toggle_oneshot",
+                        onToggle = onTogglePvpOneShot
+                    )
+                }
+                item {
+                    OwnerToggleCard(
+                        title = "Бессмертие в ПвП",
+                        subtitle = "Полный иммунитет к любому урону в дуэлях",
+                        active = ownerPowers.pvpGodMode,
+                        accent = AmberGold,
+                        tag = "owner_toggle_pvpgod",
+                        onToggle = onTogglePvpGodMode
+                    )
+                }
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "МГНОВЕННЫЕ ДЕЙСТВИЯ",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricCyan
+                    )
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onOwnerTeleport,
+                            colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = VoidBg),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("owner_teleport_button")
+                        ) {
+                            Text("ТЕЛЕПОРТ К ЦЕЛИ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = onOwnerFullHeal,
+                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("owner_heal_button")
+                        ) {
+                            Text("ФУЛЛ HP + БРОНЯ", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = onOwnerGoldenBoss,
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("owner_golden_boss_button")
+                        ) {
+                            Text("ЗОЛОТОЙ БОСС", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                        Button(
+                            onClick = onOwnerInstantPvpWin,
+                            colors = ButtonDefaults.buttonColors(containerColor = DangerCrimson, contentColor = Color.White),
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("owner_instant_win_button")
+                        ) {
+                            Text("ПОБЕДА В ПвП", style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(24.dp)) }
             }
         }
     }
@@ -445,6 +585,50 @@ private fun AdminStatBox(label: String, value: String, accent: Color, modifier: 
             Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             Spacer(modifier = Modifier.height(4.dp))
             Text(value, style = MaterialTheme.typography.labelLarge, color = accent, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun OwnerToggleCard(
+    title: String,
+    subtitle: String,
+    active: Boolean,
+    accent: Color,
+    tag: String,
+    onToggle: () -> Unit
+) {
+    Surface(
+        color = if (active) accent.copy(alpha = 0.16f) else SlateSurface,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.5.dp, if (active) accent else SlateBorder, RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = if (active) accent else Color.White)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, fontSize = 11.sp)
+            }
+            Surface(
+                color = if (active) accent else SlateRaised,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.border(1.dp, if (active) accent else SlateBorder, RoundedCornerShape(6.dp))
+            ) {
+                Text(
+                    text = if (active) "ВКЛ" else "ВЫКЛ",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (active) VoidBg else TextSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }

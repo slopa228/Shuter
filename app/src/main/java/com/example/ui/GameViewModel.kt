@@ -65,6 +65,16 @@ data class AdminPlayerDetails(
     val isTargetAdmin: Boolean = false
 )
 
+data class OwnerPowersState(
+    val pvpAutoAim: Boolean = false,
+    val wallbang: Boolean = false,
+    val noclip: Boolean = false,
+    val superSpeed: Boolean = false,
+    val rapidFire: Boolean = false,
+    val pvpOneShot: Boolean = false,
+    val pvpGodMode: Boolean = false
+)
+
 class GameViewModel(
     private val repository: GameRepository,
     val currentUserId: String,
@@ -92,11 +102,8 @@ class GameViewModel(
     private val _godMode = MutableStateFlow(false)
     val godMode: StateFlow<Boolean> = _godMode.asStateFlow()
 
-    private val _pvpAutoAim = MutableStateFlow(false)
-    val pvpAutoAim: StateFlow<Boolean> = _pvpAutoAim.asStateFlow()
-
-    private val _pvpWallbang = MutableStateFlow(false)
-    val pvpWallbang: StateFlow<Boolean> = _pvpWallbang.asStateFlow()
+    private val _ownerPowers = MutableStateFlow(OwnerPowersState())
+    val ownerPowers: StateFlow<OwnerPowersState> = _ownerPowers.asStateFlow()
 
     private val _isInitializing = MutableStateFlow(true)
     val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
@@ -620,7 +627,11 @@ class GameViewModel(
                     when (h.eventType) {
                         "SHOT" -> pvpEngine.spawnRemoteShotVisual(h.shotX.toFloat(), h.shotY.toFloat(), h.shotAngle.toFloat(), pvpEngine.opponent.weaponId)
                         "HIT", "KILL" -> if (h.targetUid == currentUserId) {
-                            pvpEngine.applyIncomingDamage(h.damage.toInt(), curProfile)
+                            pvpEngine.applyIncomingDamage(
+                                rawDamage = h.damage.toInt(),
+                                profile = curProfile,
+                                allowLethal = h.eventType == "KILL" && h.damage >= 999L
+                            )
                         }
                     }
                 }
@@ -1217,20 +1228,126 @@ class GameViewModel(
         showMessage(if (next) "Неуязвимость ВКЛЮЧЕНА" else "Неуязвимость ВЫКЛЮЧЕНА")
     }
 
+    private fun syncOwnerEngines(s: OwnerPowersState) {
+        pvpEngine.autoAimEnabled = s.pvpAutoAim
+        pvpEngine.wallbangEnabled = s.wallbang
+        pvpEngine.noclipEnabled = s.noclip
+        pvpEngine.superSpeedEnabled = s.superSpeed
+        pvpEngine.rapidFireEnabled = s.rapidFire
+        pvpEngine.oneShotEnabled = s.pvpOneShot
+        pvpEngine.godModeEnabled = s.pvpGodMode
+        gameEngine.ownerWallbang = s.wallbang
+        gameEngine.ownerNoclip = s.noclip
+        gameEngine.ownerSuperSpeed = s.superSpeed
+        gameEngine.ownerRapidFire = s.rapidFire
+    }
+
     fun togglePvpAutoAim() {
         if (!_isOwner.value) return
-        val next = !_pvpAutoAim.value
-        _pvpAutoAim.value = next
-        pvpEngine.autoAimEnabled = next
-        showMessage(if (next) "ПвП Аим: ВКЛЮЧЁН" else "ПвП Аим: ВЫКЛЮЧЕН")
+        val next = _ownerPowers.value.copy(pvpAutoAim = !_ownerPowers.value.pvpAutoAim)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.pvpAutoAim) "ПвП Аим: ВКЛ" else "ПвП Аим: ВЫКЛ")
     }
 
     fun togglePvpWallbang() {
         if (!_isOwner.value) return
-        val next = !_pvpWallbang.value
-        _pvpWallbang.value = next
-        pvpEngine.wallbangEnabled = next
-        showMessage(if (next) "ПвП Сквозь стены: ВКЛЮЧЕНО" else "ПвП Сквозь стены: ВЫКЛЮЧЕНО")
+        val next = _ownerPowers.value.copy(wallbang = !_ownerPowers.value.wallbang)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.wallbang) "Огонь сквозь стены: ВКЛ" else "Огонь сквозь стены: ВЫКЛ")
+    }
+
+    fun toggleOwnerNoclip() {
+        if (!_isOwner.value) return
+        val next = _ownerPowers.value.copy(noclip = !_ownerPowers.value.noclip)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.noclip) "Ноклип (сквозь стены): ВКЛ" else "Ноклип: ВЫКЛ")
+    }
+
+    fun toggleOwnerSuperSpeed() {
+        if (!_isOwner.value) return
+        val next = _ownerPowers.value.copy(superSpeed = !_ownerPowers.value.superSpeed)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.superSpeed) "Супер-скорость ×2.2: ВКЛ" else "Супер-скорость: ВЫКЛ")
+    }
+
+    fun toggleOwnerRapidFire() {
+        if (!_isOwner.value) return
+        val next = _ownerPowers.value.copy(rapidFire = !_ownerPowers.value.rapidFire)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.rapidFire) "Скорострел + ∞ патроны: ВКЛ" else "Скорострел: ВЫКЛ")
+    }
+
+    fun togglePvpOneShot() {
+        if (!_isOwner.value) return
+        val next = _ownerPowers.value.copy(pvpOneShot = !_ownerPowers.value.pvpOneShot)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.pvpOneShot) "Ваншот в ПвП: ВКЛ" else "Ваншот в ПвП: ВЫКЛ")
+    }
+
+    fun togglePvpGodMode() {
+        if (!_isOwner.value) return
+        val next = _ownerPowers.value.copy(pvpGodMode = !_ownerPowers.value.pvpGodMode)
+        _ownerPowers.value = next
+        syncOwnerEngines(next)
+        showMessage(if (next.pvpGodMode) "Бессмертие в ПвП: ВКЛ" else "Бессмертие в ПвП: ВЫКЛ")
+    }
+
+    fun ownerTeleportToTarget() {
+        if (!_isOwner.value) return
+        if (_activePvpRoomCode.value != null) {
+            if (pvpEngine.teleportToOpponent()) {
+                _currentScreen.value = AppScreen.PVP
+                showMessage("Телепорт к сопернику!")
+            } else {
+                showMessage("Соперник сейчас не на арене")
+            }
+        } else {
+            if (gameEngine.teleportToBoss()) {
+                _currentScreen.value = AppScreen.PLAY
+                showMessage("Телепорт к боссу!")
+            } else {
+                showMessage("Босс сейчас не жив")
+            }
+        }
+    }
+
+    fun ownerFullHeal() {
+        if (!_isOwner.value) return
+        gameEngine.fullHealOwner()
+        pvpEngine.fullHealOwner()
+        showMessage("100% HP, броня и патроны!")
+    }
+
+    fun ownerSpawnGoldenBoss() {
+        if (!_isOwner.value) return
+        gameEngine.spawnGoldenBossNow()
+        showMessage("Золотой босс призван на карту!")
+    }
+
+    fun ownerInstantPvpWin() {
+        if (!_isOwner.value) return
+        val code = _activePvpRoomCode.value
+        if (code == null) {
+            showMessage("Сначала зайдите в дуэль ПвП")
+            return
+        }
+        pvpEngine.winMatchInstant()
+        if (!_pvpInBotMode.value && !isOffline) {
+            val room = _pvpRoomState.value ?: return
+            val isHost = room.hostUid == currentUserId
+            val target = room.targetScore
+            val hScore = if (isHost) target else room.hostScore
+            val gScore = if (isHost) room.guestScore else target
+            viewModelScope.launch {
+                repository.updatePvpScore(code, hScore, gScore, "FINISHED")
+            }
+        }
     }
 
     fun adminWipeMap() {
