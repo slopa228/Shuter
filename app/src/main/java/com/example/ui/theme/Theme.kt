@@ -34,9 +34,9 @@ private val PixelStrikeDarkScheme = darkColorScheme(
 )
 
 val PixelShapes = Shapes(
-    small = RoundedCornerShape(4.dp),
-    medium = RoundedCornerShape(8.dp),
-    large = RoundedCornerShape(12.dp)
+    small = RoundedCornerShape(2.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(6.dp)
 )
 
 @Composable

@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -84,10 +85,12 @@ import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
 import com.example.game.GameEngine
 import com.example.ui.AppScreen
+import com.example.ui.components.PixelHeroPortrait
 import com.example.ui.components.drawBossSprite
 import com.example.ui.components.drawBreakableWall
 import com.example.ui.components.drawCompanionDrone
 import com.example.ui.components.drawEnemySprite
+import com.example.ui.components.drawGroundDecal
 import com.example.ui.components.drawMapWorldLayer
 import com.example.ui.components.drawMinimapOverlay
 import com.example.ui.components.drawPixelChest
@@ -151,6 +154,7 @@ fun GameScreen(
     giftCount: Int,
     cameraZoom: Float,
     isAdmin: Boolean,
+    isOffline: Boolean = false,
     medkitCount: Int,
     onZoomChange: (Float) -> Unit,
     onSyncTick: (shooting: Boolean, syncBoss: Boolean) -> Unit,
@@ -158,6 +162,7 @@ fun GameScreen(
     onTriggerUlt: () -> Unit,
     onSendChat: (String) -> Unit,
     onSendPing: (String, Long) -> Unit,
+    onExitOffline: () -> Unit = {},
     onNavigate: (AppScreen) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
@@ -312,6 +317,9 @@ fun GameScreen(
                     timeSec = elapsedSec
                 )
 
+                // Ground blood splatters & skeleton bone decals
+                engine.decals.forEach { d -> drawGroundDecal(d) }
+
                 // Floor traps & teleporters
                 engine.traps.forEach { t -> drawTrapPad(t, engine.isTrapActive(t), engine.isTrapWarning(t)) }
                 engine.teleporters.forEach { tp ->
@@ -325,7 +333,37 @@ fun GameScreen(
                 // Chests
                 engine.chests.forEach { chest -> drawPixelChest(chest, pulse) }
 
-                // Enemies
+                // Warm lantern pool around player & subtle flashlight beam cone
+                if (engine.alive) {
+                    val lampR = 235f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFFD885).copy(alpha = 0.22f), Color(0xFFFFB74D).copy(alpha = 0.08f), Color.Transparent),
+                            center = Offset(engine.playerX, engine.playerY),
+                            radius = lampR
+                        ),
+                        radius = lampR,
+                        center = Offset(engine.playerX, engine.playerY)
+                    )
+                    val spread = 0.36f
+                    val beamLen = 290f
+                    val cone = Path().apply {
+                        moveTo(engine.playerX, engine.playerY)
+                        lineTo(engine.playerX + cos(engine.aimAngle - spread) * beamLen, engine.playerY + sin(engine.aimAngle - spread) * beamLen)
+                        lineTo(engine.playerX + cos(engine.aimAngle + spread) * beamLen, engine.playerY + sin(engine.aimAngle + spread) * beamLen)
+                        close()
+                    }
+                    drawPath(
+                        path = cone,
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFFFF3C4).copy(alpha = 0.16f), Color.Transparent),
+                            center = Offset(engine.playerX, engine.playerY),
+                            radius = beamLen
+                        )
+                    )
+                }
+
+                // Enemies (Zombies & Shooting Skeletons)
                 engine.enemies.forEach { e -> drawEnemySprite(e) }
 
                 // Boss with laser charge telegraph line
@@ -415,6 +453,21 @@ fun GameScreen(
                 }
             }
 
+            // Atmospheric gritty dusk nightfall vignette around viewport edges
+            val vigR = maxOf(size.width, size.height) * 0.72f
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.52f to Color(0xFF0A0D09).copy(alpha = 0.18f),
+                        1.0f to Color(0xFF050705).copy(alpha = 0.62f)
+                    ),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = vigR
+                ),
+                size = size
+            )
+
             // Off-screen boss compass arrow
             if (engine.boss.alive) {
                 val dx = engine.boss.x - camX
@@ -486,30 +539,44 @@ fun GameScreen(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Left compact HP/Shield card
+                // Left compact retro survival portrait + HP/Shield card
                 Surface(
-                    color = SlateSurface.copy(alpha = 0.88f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.width(196.dp).border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+                    color = Color(0xFF1A1D1E).copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.width(226.dp).border(2.dp, Color(0xFFB5B9BC), RoundedCornerShape(4.dp))
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (engine.godMode) "HP ∞" else "${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.labelLarge, color = if (engine.godMode) AmberGold else EmeraldHp, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text("Ур.${profile.level}", style = MaterialTheme.typography.bodyMedium, color = AmberGold, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        PixelHeroPortrait(
+                            skinHex = profile.skinColor,
+                            hairStyle = profile.hairStyle,
+                            hairHex = profile.hairColor,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .border(1.5.dp, Color(0xFFE5E7EB), RoundedCornerShape(2.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (engine.godMode) "HP ∞" else "${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.labelLarge, color = if (engine.godMode) AmberGold else EmeraldHp, fontSize = 10.sp)
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text("Ур.${profile.level}", style = MaterialTheme.typography.bodyMedium, color = AmberGold, fontSize = 10.sp)
+                            }
+                            LinearProgressIndicator(
+                                progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else Color(0xFF65A30D),
+                                trackColor = Color(0xFF0D0F10),
+                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                            )
+                            LinearProgressIndicator(
+                                progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
+                                color = Color(0xFF3B82F6),
+                                trackColor = Color(0xFF0D0F10),
+                                modifier = Modifier.fillMaxWidth().height(5.dp)
+                            )
                         }
-                        LinearProgressIndicator(
-                            progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                            color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else EmeraldHp,
-                            trackColor = VoidBg,
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                        )
-                        LinearProgressIndicator(
-                            progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
-                            color = ElectricCyan,
-                            trackColor = VoidBg,
-                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp))
-                        )
                     }
                 }
 
@@ -562,11 +629,13 @@ fun GameScreen(
                     Surface(
                         color = SlateSurface.copy(alpha = 0.88f),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                        modifier = Modifier
+                            .border(1.dp, if (isOffline) ElectricCyan.copy(alpha = 0.7f) else AmberGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                            .then(if (isOffline) Modifier.clickable { onExitOffline() } else Modifier)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), horizontalAlignment = Alignment.End) {
                             Text("${ExtraCatalog.formatCoins(profile.coins)} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold, fontSize = 11.sp)
-                            Text("Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan, fontSize = 9.sp)
+                            Text(if (isOffline) "Офлайн • Войти" else "Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan, fontSize = 9.sp)
                         }
                     }
                     HudMiniButton(Icons.Default.ZoomOut, "Отдалить") { onZoomChange(cameraZoom - 0.22f) }
@@ -610,38 +679,54 @@ fun GameScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = SlateSurface.copy(alpha = 0.90f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+                        color = Color(0xFF1A1D1E).copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.weight(1f).border(2.dp, Color(0xFFB5B9BC), RoundedCornerShape(4.dp))
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (engine.godMode) "HP ∞ GOD" else "HP ${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.bodyMedium, color = if (engine.godMode) AmberGold else EmeraldHp)
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PixelHeroPortrait(
+                                skinHex = profile.skinColor,
+                                hairStyle = profile.hairStyle,
+                                hairHex = profile.hairColor,
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .border(1.5.dp, Color(0xFFE5E7EB), RoundedCornerShape(2.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (engine.godMode) "HP ∞ GOD" else "HP ${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.bodyMedium, color = if (engine.godMode) AmberGold else EmeraldHp)
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else Color(0xFF65A30D),
+                                    trackColor = Color(0xFF0D0F10),
+                                    modifier = Modifier.fillMaxWidth().height(7.dp)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
+                                    color = Color(0xFF3B82F6),
+                                    trackColor = Color(0xFF0D0F10),
+                                    modifier = Modifier.fillMaxWidth().height(5.dp)
+                                )
                             }
-                            LinearProgressIndicator(
-                                progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                                color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else EmeraldHp,
-                                trackColor = VoidBg,
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
-                            )
-                            LinearProgressIndicator(
-                                progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
-                                color = ElectricCyan,
-                                trackColor = VoidBg,
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                            )
                         }
                     }
                     Surface(
                         color = SlateSurface.copy(alpha = 0.90f),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        modifier = Modifier
+                            .border(1.dp, if (isOffline) ElectricCyan.copy(alpha = 0.7f) else AmberGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .then(if (isOffline) Modifier.clickable { onExitOffline() } else Modifier)
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.End) {
                             Text("${ExtraCatalog.formatCoins(profile.coins)} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold)
-                            Text("Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                            Text(if (isOffline) "Офлайн • Войти" else "Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
                         }
                     }
                 }

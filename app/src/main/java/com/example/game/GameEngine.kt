@@ -116,6 +116,16 @@ data class FloatingText(
     var life: Float = 0.85f
 )
 
+data class GroundDecal(
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val color: Long,
+    var life: Float = 16f,
+    val maxLife: Float = 16f,
+    val isBones: Boolean = false
+)
+
 data class LootResult(
     val chestId: String,
     val coins: Int,
@@ -210,6 +220,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
     val bullets = mutableListOf<Bullet>()
     val particles = mutableListOf<Particle>()
     val floatingTexts = mutableListOf<FloatingText>()
+    val decals = mutableListOf<GroundDecal>()
     val chests = mutableListOf<RoomChest>()
     var boss = BossEntity(1180f, 380f, 1200, 1200)
 
@@ -628,6 +639,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
         }
         floatingTexts.removeAll { it.life <= 0f }
 
+        decals.forEach { d -> d.life -= dt }
+        decals.removeAll { it.life <= 0f }
+
         if (!alive) {
             respawnTimer -= dt
             if (respawnTimer <= 0f) instantRespawn()
@@ -920,7 +934,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                                 vx = cos(e.angle) * 320f,
                                 vy = sin(e.angle) * 320f,
                                 damage = e.damage,
-                                color = 0xFFFF3B5CL,
+                                color = 0xFFBCEE68L,
                                 fromPlayer = false,
                                 radius = 5.5f
                             )
@@ -949,10 +963,26 @@ class GameEngine(private val callbacks: GameCallbacks) {
         toRemove.forEach { e ->
             enemies.remove(e)
             sessionKills++
-            spawnBurst(e.x, e.y, 0xFFFF3B5CL, 14)
+            val isSkeleton = e.kind == EnemyKind.GUNNER
+            spawnBurst(e.x, e.y, if (isSkeleton) 0xFFE5E7EBL else 0xFF991B1BL, 14)
+            spawnDecal(e.x, e.y, isSkeleton)
             val coinGain = enemyCoinReward(e.kind)
             floatingTexts.add(FloatingText(e.x, e.y - 16f, "+${coinGain}🪙", 0xFFFFB800L))
             callbacks.onEnemyKilled(coinGain, 25 + mapDef.difficulty * 10, e.x, e.y)
+        }
+    }
+
+    private fun spawnDecal(x: Float, y: Float, isBones: Boolean) {
+        if (decals.size >= 45) decals.removeAt(0)
+        val col = if (isBones) 0xFFD6D3D1L else 0xFF6B1111L
+        decals.add(GroundDecal(x, y, if (isBones) 13f else 15f, col, isBones = isBones))
+        // Extra blood droplets around zombies
+        if (!isBones && decals.size < 45) {
+            repeat(2) {
+                val a = Random.nextFloat() * (2f * PI.toFloat())
+                val d = Random.nextFloat() * 18f + 6f
+                decals.add(GroundDecal(x + cos(a) * d, y + sin(a) * d, Random.nextFloat() * 4f + 3f, 0xFF450A0AL, 12f, 12f, false))
+            }
         }
     }
 

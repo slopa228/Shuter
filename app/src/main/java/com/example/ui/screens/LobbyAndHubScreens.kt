@@ -55,6 +55,7 @@ import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
 import com.example.data.model.ItemRarity
 import com.example.data.model.PlayerProfile
+import com.example.ui.components.PixelWeaponIcon
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.DangerCrimson
 import com.example.ui.theme.ElectricCyan
@@ -246,7 +247,19 @@ fun InventoryScreen(
                             .border(1.5.dp, if (item.equipped) EmeraldHp else rarity.color.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (item.category == "WEAPON") {
+                                    Surface(
+                                        color = VoidBg,
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                                    ) {
+                                        PixelWeaponIcon(
+                                            weaponId = item.itemDefId,
+                                            modifier = Modifier.size(width = 64.dp, height = 36.dp).padding(4.dp)
+                                        )
+                                    }
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.name + if (item.quantity > 1) " ×${item.quantity}" else "", style = MaterialTheme.typography.titleMedium, color = Color.White)
                                     Text("${rarity.labelRu}  •  ${categoryLabel(item.category)}", style = MaterialTheme.typography.bodyMedium, color = rarity.color)
@@ -390,6 +403,7 @@ fun ShopScreen(
                             rarityColor = if (w.oneShot) DangerCrimson else w.rarity.color,
                             canAfford = profile.coins >= w.price,
                             alreadyOwned = owned,
+                            weaponId = w.id,
                             onBuy = { onBuyWeapon(w.id) }
                         )
                     }
@@ -518,20 +532,38 @@ private fun ShopItemCard(
     rarityColor: Color,
     canAfford: Boolean,
     alreadyOwned: Boolean,
+    weaponId: String? = null,
     onBuy: () -> Unit
 ) {
     Surface(
         color = SlateSurface,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth().border(1.5.dp, rarityColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+        shape = RoundedCornerShape(4.dp),
+        modifier = Modifier.fillMaxWidth().border(1.5.dp, rarityColor.copy(alpha = 0.78f), RoundedCornerShape(4.dp))
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (weaponId != null) {
+                    Surface(
+                        color = VoidBg,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                    ) {
+                        PixelWeaponIcon(
+                            weaponId = weaponId,
+                            modifier = Modifier.size(width = 72.dp, height = 40.dp).padding(4.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                }
+            }
             Text(statText, style = MaterialTheme.typography.labelLarge, color = rarityColor)
             Button(
                 onClick = onBuy,
                 enabled = !alreadyOwned && canAfford,
+                shape = RoundedCornerShape(4.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = if (alreadyOwned) SlateRaised else AmberGold, contentColor = VoidBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {

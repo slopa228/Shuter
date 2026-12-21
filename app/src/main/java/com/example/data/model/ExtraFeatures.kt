@@ -155,10 +155,10 @@ object ExtraCatalog {
         ),
         DroneDef(
             id = "drone_omega",
-            name = "Дрон «Омега»",
+            name = "Дрон «Жнец»",
             rarity = ItemRarity.LEGENDARY,
             price = 3200,
-            colorHex = 0xFFD946EFL,
+            colorHex = 0xFFDC2626L,
             fireCooldownSec = 0.32f,
             damage = 34,
             coinBonusPct = 35,
@@ -171,13 +171,13 @@ object ExtraCatalog {
     val cosmetics = listOf(
         CosmeticDef(
             id = "wings_neon",
-            name = "Неоновые крылья",
+            name = "Тактические крылья",
             slot = CosmeticSlot.WINGS,
             rarity = ItemRarity.RARE,
             price = 420,
-            colorHex = 0xFF00E5FFL,
-            secondaryHex = 0xFF38BDF8L,
-            description = "Светящиеся кибер-крылья за спиной героя."
+            colorHex = 0xFF65A30DL,
+            secondaryHex = 0xFF9CA3AFL,
+            description = "Укреплённый ранец с крыльями разведчика."
         ),
         CosmeticDef(
             id = "wings_flame",
@@ -191,13 +191,13 @@ object ExtraCatalog {
         ),
         CosmeticDef(
             id = "wings_abyss",
-            name = "Крылья Бездны",
+            name = "Костяные крылья",
             slot = CosmeticSlot.WINGS,
             rarity = ItemRarity.LEGENDARY,
             price = 2200,
-            colorHex = 0xFFD946EFL,
-            secondaryHex = 0xFFFF1744L,
-            description = "Легендарные тёмно-багровые крылья повелителя Бездны."
+            colorHex = 0xFFE5E7EBL,
+            secondaryHex = 0xFFDC2626L,
+            description = "Легендарные тёмно-костяные крылья охотника на мертвецов."
         ),
         CosmeticDef(
             id = "aura_storm",
@@ -231,13 +231,13 @@ object ExtraCatalog {
         ),
         CosmeticDef(
             id = "trail_neon",
-            name = "Неоновый след",
+            name = "Токсичный след",
             slot = CosmeticSlot.TRAIL,
             rarity = ItemRarity.RARE,
             price = 320,
-            colorHex = 0xFF00E5FFL,
-            secondaryHex = 0xFFA855F7L,
-            description = "Пиксельные следы энергии при беге."
+            colorHex = 0xFF84CC16L,
+            secondaryHex = 0xFF65A30DL,
+            description = "Кислотно-зелёные следы при беге."
         ),
         CosmeticDef(
             id = "trail_lava",
@@ -392,15 +392,15 @@ object ExtraCatalog {
         return GameMapDef(
             id = "survival_arena",
             name = "Арена Выживания",
-            subtitle = "Бесконечные волны врагов, мини-боссы каждые 3 волны (×3 монет)",
+            subtitle = "Бесконечные волны зомби и скелетов, боссы каждые 3 волны (×3 монет)",
             worldSize = 2000f,
-            floorColor = 0xFF151926L,
-            floorAltColor = 0xFF1B2133L,
-            wallColor = 0xFF334155L,
-            wallTopColor = 0xFFFFB800L,
-            accentColor = 0xFFFFB800L,
+            floorColor = 0xFF1B2118L,
+            floorAltColor = 0xFF222A1EL,
+            wallColor = 0xFF3A3E38L,
+            wallTopColor = 0xFFE5A93BL,
+            accentColor = 0xFFE5A93BL,
             bossType = "TITAN",
-            bossName = "Чемпион Волн",
+            bossName = "Вожак Орды",
             bossMaxHp = 3200,
             difficulty = 5,
             coinMultiplier = 3.0f,

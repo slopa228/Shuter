@@ -5,6 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.LocalExtrasState
+import com.example.data.local.OfflineGameStore
 import com.example.data.local.PlayerExtrasStore
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.CosmeticSlot
@@ -40,8 +41,10 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
@@ -65,9 +68,11 @@ class GameViewModel(
     private val repository: GameRepository,
     val currentUserId: String,
     private val userDisplayName: String,
-    appContext: Context
+    appContext: Context,
+    val isOffline: Boolean = false
 ) : ViewModel() {
 
+    private val offlineStore: OfflineGameStore? = if (isOffline) OfflineGameStore(appContext) else null
     private val extrasStore = PlayerExtrasStore(appContext, currentUserId)
     val extrasState: StateFlow<LocalExtrasState> = extrasStore.state
 
@@ -107,18 +112,26 @@ class GameViewModel(
     private val _explorationMap = MutableStateFlow<Map<String, Int>>(emptyMap())
     val explorationMap: StateFlow<Map<String, Int>> = _explorationMap.asStateFlow()
 
-    val profileState: StateFlow<PlayerProfile?> = repository.observePlayerProfile(currentUserId)
-        .catch { error ->
-            unwrapAndLog(error, "Не удалось загрузить профиль")
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    val profileState: StateFlow<PlayerProfile?> = if (offlineStore != null) {
+        offlineStore.profile
+    } else {
+        repository.observePlayerProfile(currentUserId)
+            .catch { error ->
+                unwrapAndLog(error, "Не удалось загрузить профиль")
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }
 
-    val inventoryState: StateFlow<List<InventoryItem>> = repository.observeInventory(currentUserId)
-        .catch { error ->
-            unwrapAndLog(error, "Не удалось загрузить инвентарь")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val inventoryState: StateFlow<List<InventoryItem>> = if (offlineStore != null) {
+        offlineStore.inventory
+    } else {
+        repository.observeInventory(currentUserId)
+            .catch { error ->
+                unwrapAndLog(error, "Не удалось загрузить инвентарь")
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var isInForeground = true
@@ -132,57 +145,88 @@ class GameViewModel(
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val roomPlayersState: StateFlow<List<RoomPlayer>> = combine(
-        _selectedMapId.flatMapLatest { mapId -> repository.observeRoomPlayers(mapId) },
-        heartbeatTickFlow
-    ) { players, _ ->
-        filterActivePlayers(players)
+    val roomPlayersState: StateFlow<List<RoomPlayer>> = if (isOffline) {
+        MutableStateFlow<List<RoomPlayer>>(emptyList()).asStateFlow()
+    } else {
+        combine(
+            _selectedMapId.flatMapLatest { mapId -> repository.observeRoomPlayers(mapId) },
+            heartbeatTickFlow
+        ) { players, _ ->
+            filterActivePlayers(players)
+        }
+            .catch { error ->
+                unwrapAndLog(error, "Ошибка синхронизации игроков")
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
-        .catch { error ->
-            unwrapAndLog(error, "Ошибка синхронизации игроков")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val roomChestsState: StateFlow<List<RoomChest>> = _selectedMapId
-        .flatMapLatest { mapId -> repository.observeRoomChests(mapId) }
-        .catch { error ->
-            unwrapAndLog(error, "Ошибка синхронизации сундуков")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val roomChestsState: StateFlow<List<RoomChest>> = if (isOffline) {
+        MutableStateFlow<List<RoomChest>>(emptyList()).asStateFlow()
+    } else {
+        _selectedMapId
+            .flatMapLatest { mapId -> repository.observeRoomChests(mapId) }
+            .catch { error ->
+                unwrapAndLog(error, "Ошибка синхронизации сундуков")
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val roomBossState: StateFlow<RoomBoss?> = _selectedMapId
-        .flatMapLatest { mapId -> repository.observeRoomBoss(mapId) }
-        .catch { error ->
-            unwrapAndLog(error, "Ошибка синхронизации босса")
-            emit(null)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    val roomBossState: StateFlow<RoomBoss?> = if (isOffline) {
+        MutableStateFlow<RoomBoss?>(null).asStateFlow()
+    } else {
+        _selectedMapId
+            .flatMapLatest { mapId -> repository.observeRoomBoss(mapId) }
+            .catch { error ->
+                unwrapAndLog(error, "Ошибка синхронизации босса")
+                emit(null)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    val roomEventsState: StateFlow<List<RoomEvent>> = _selectedMapId
-        .flatMapLatest { mapId -> repository.observeRoomEvents(mapId) }
-        .catch { error ->
-            unwrapAndLog(error, "Ошибка ленты событий")
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val roomEventsState: StateFlow<List<RoomEvent>> = if (isOffline) {
+        MutableStateFlow<List<RoomEvent>>(emptyList()).asStateFlow()
+    } else {
+        _selectedMapId
+            .flatMapLatest { mapId -> repository.observeRoomEvents(mapId) }
+            .catch { error ->
+                unwrapAndLog(error, "Ошибка ленты событий")
+                emit(emptyList())
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
-    val leaderboardState: StateFlow<List<LeaderboardEntry>> = repository.observeLeaderboard()
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val leaderboardState: StateFlow<List<LeaderboardEntry>> = if (isOffline) {
+        flowOf(emptyList<LeaderboardEntry>())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    } else {
+        repository.observeLeaderboard()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
-    val incomingGiftsState: StateFlow<List<PlayerGift>> = repository.observeIncomingGifts(currentUserId)
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    val incomingGiftsState: StateFlow<List<PlayerGift>> = if (isOffline) {
+        flowOf(emptyList<PlayerGift>())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    } else {
+        repository.observeIncomingGifts(currentUserId)
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+    }
 
     val gameEngine: GameEngine = GameEngine(
         GameCallbacks(
             onEnemyKilled = { coins, xp, _, _ ->
                 extrasStore.recordKill(1)
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(coins, xp, killsDelta = 1)
+                    updateExplorationProgress()
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp, killsDelta = 1)
@@ -191,6 +235,11 @@ class GameViewModel(
             },
             onBossKilled = { bossName, coins, xp, x, y ->
                 extrasStore.recordBossKill()
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(coins, xp, bossKillsDelta = 1)
+                    showMessage("БОСС ПОВЕРЖЕН! +$coins монет")
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp, bossKillsDelta = 1)
@@ -205,6 +254,22 @@ class GameViewModel(
             },
             onChestOpened = { loot ->
                 extrasStore.recordChest()
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(loot.coins, loot.xp, chestsDelta = 1)
+                    if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
+                        offlineStore.addInventoryItem(
+                            itemDefId = loot.itemDefId,
+                            name = loot.itemName,
+                            category = loot.itemCategory,
+                            rarity = loot.itemRarity,
+                            damage = loot.itemDamage,
+                            defense = loot.itemDefense,
+                            bonusHp = loot.itemBonusHp
+                        )
+                    }
+                    showMessage("Сундук: ${loot.summary}")
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.openRoomChest(_selectedMapId.value, loot.chestId)
@@ -229,12 +294,23 @@ class GameViewModel(
                 }
             },
             onPlayerShot = { x, y, angle, weaponId ->
+                if (offlineStore != null) return@GameCallbacks
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.postRoomEvent(_selectedMapId.value, p.nickname, "SHOT", x, y, angle, weaponId, "")
                 }
             },
             onMapWiped = { coins, xp, kills, bossKilled, bossName, bx, by ->
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(
+                        coinDelta = coins,
+                        xpDelta = xp,
+                        killsDelta = kills,
+                        bossKillsDelta = if (bossKilled) 1 else 0
+                    )
+                    showMessage("КАРТА ЗАЧИЩЕНА: $kills целей • +${coins}🪙")
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(
@@ -256,6 +332,11 @@ class GameViewModel(
             },
             onWaveCleared = { wave, coins, xp ->
                 extrasStore.recordWaveCleared(wave)
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(coins, xp)
+                    showMessage("ВОЛНА $wave ПРОЙДЕНА! +${coins}🪙")
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp)
@@ -264,6 +345,11 @@ class GameViewModel(
                 }
             },
             onBreakableCoins = { coins, xp ->
+                if (offlineStore != null) {
+                    offlineStore.grantGameplayReward(coins, xp)
+                    showMessage("СЕКРЕТНЫЙ ТАЙНИК! +${coins}🪙")
+                    return@GameCallbacks
+                }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp)
@@ -287,17 +373,29 @@ class GameViewModel(
             }
         }
         viewModelScope.launch {
+            if (offlineStore != null) {
+                val p = offlineStore.profile.value
+                gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), p)
+                _currentScreen.value = if (!offlineStore.hasSavedProfile()) AppScreen.CREATOR else AppScreen.PLAY
+                _isInitializing.value = false
+                showMessage("Офлайн-режим: прогресс сохраняется на телефоне")
+                return@launch
+            }
             val defaultNick = userDisplayName.ifBlank { "Боец" }.take(18)
-            val initRes = repository.ensurePlayerExists(defaultNick)
-            val isNewAccount = initRes.getOrNull() == true
-            if (initRes.isFailure) {
+            val initRes = withTimeoutOrNull(4_000L) {
+                repository.ensurePlayerExists(defaultNick)
+            }
+            val isNewAccount = initRes?.getOrNull() == true
+            if (initRes == null) {
+                showMessage("Слабая сеть — запуск из кэша")
+            } else if (initRes.isFailure) {
                 showMessage("Ошибка создания профиля: ${initRes.exceptionOrNull()?.localizedMessage}")
             }
-            _isAdmin.value = repository.checkAdminAccess()
-            repository.ensureRoomInitialized(_selectedMapId.value)
+            _isAdmin.value = withTimeoutOrNull(2_500L) { repository.checkAdminAccess() } ?: false
+            withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(_selectedMapId.value) }
             val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
             gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), initialProfile)
-            repository.syncLeaderboard(initialProfile, extrasState.value.bestWave)
+            withTimeoutOrNull(2_500L) { repository.syncLeaderboard(initialProfile, extrasState.value.bestWave) }
             _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.PLAY
             _isInitializing.value = false
         }
@@ -342,10 +440,17 @@ class GameViewModel(
         val mapDef = GameCatalog.mapById(mapId)
         val profile = profileState.value ?: PlayerProfile(userId = currentUserId)
         presenceJob?.cancel()
+        if (offlineStore != null) {
+            _selectedMapId.value = mapId
+            gameEngine.loadMap(mapDef, profile)
+            updateExplorationProgress()
+            _currentScreen.value = AppScreen.PLAY
+            return
+        }
         viewModelScope.launch {
             if (oldMap != mapId) repository.removePlayerPresence(oldMap)
             _selectedMapId.value = mapId
-            repository.ensureRoomInitialized(mapId)
+            withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(mapId) }
             gameEngine.loadMap(mapDef, profile)
             updateExplorationProgress()
             repository.postRoomEvent(mapId, profile.nickname, "JOIN", mapDef.playerSpawnX, mapDef.playerSpawnY, 0f, profile.equippedWeaponId, "${profile.nickname} вошёл на карту")
@@ -355,6 +460,11 @@ class GameViewModel(
 
     fun resetCurrentRoom() {
         val mapId = _selectedMapId.value
+        if (offlineStore != null) {
+            gameEngine.loadMap(GameCatalog.mapById(mapId), offlineStore.profile.value)
+            showMessage("Карта обновлена: сундуки и босс снова активны!")
+            return
+        }
         viewModelScope.launch {
             val res = repository.resetRoomChestsAndBoss(mapId)
             if (res.isSuccess) {
@@ -374,6 +484,12 @@ class GameViewModel(
         hairColor: String,
         outfitColor: String
     ) {
+        if (offlineStore != null) {
+            offlineStore.saveAppearance(nickname, skinColor, hairStyle, hairColor, outfitColor)
+            showMessage("Персонаж сохранён!")
+            _currentScreen.value = AppScreen.PLAY
+            return
+        }
         viewModelScope.launch {
             val res = repository.saveAppearance(nickname, skinColor, hairStyle, hairColor, outfitColor)
             if (res.isSuccess) {
@@ -386,6 +502,11 @@ class GameViewModel(
     }
 
     fun equipOrUnequip(item: InventoryItem, equip: Boolean) {
+        if (offlineStore != null) {
+            offlineStore.equipItem(item, equip)
+            showMessage(if (equip) "Экипировано: ${item.name}" else "Снято: ${item.name}")
+            return
+        }
         viewModelScope.launch {
             val res = repository.equipItem(inventoryState.value, item, equip)
             if (res.isSuccess) {
@@ -398,6 +519,17 @@ class GameViewModel(
 
     fun useConsumable(item: InventoryItem) {
         if (item.category != "CONSUMABLE") return
+        if (offlineStore != null) {
+            val res = offlineStore.consumeItem(item)
+            if (res.isSuccess) {
+                val def = GameCatalog.consumableById(item.itemDefId)
+                val addHp = def?.healHp ?: item.bonusHp.toInt()
+                val addArmor = def?.healArmor ?: item.defense.toInt()
+                gameEngine.healPlayer(addHp, addArmor)
+                showMessage("Использовано: ${item.name}")
+            }
+            return
+        }
         viewModelScope.launch {
             val res = repository.consumeItem(item)
             if (res.isSuccess) {
@@ -422,6 +554,12 @@ class GameViewModel(
     fun buyWeapon(weaponId: String) {
         val p = profileState.value ?: return
         val w = GameCatalog.weaponById(weaponId)
+        if (offlineStore != null) {
+            val res = offlineStore.buyShopItem(w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price)
+            if (res.isSuccess) showMessage("Куплено: ${w.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyShopItem(p, w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price)
             if (res.isSuccess) showMessage("Куплено: ${w.name}")
@@ -432,6 +570,12 @@ class GameViewModel(
     fun buyArmor(armorId: String) {
         val p = profileState.value ?: return
         val a = GameCatalog.armorById(armorId) ?: return
+        if (offlineStore != null) {
+            val res = offlineStore.buyShopItem(a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price)
+            if (res.isSuccess) showMessage("Куплено: ${a.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyShopItem(p, a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price)
             if (res.isSuccess) showMessage("Куплено: ${a.name}")
@@ -442,6 +586,12 @@ class GameViewModel(
     fun buyConsumable(consumableId: String) {
         val p = profileState.value ?: return
         val c = GameCatalog.consumableById(consumableId) ?: return
+        if (offlineStore != null) {
+            val res = offlineStore.buyShopItem(c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price)
+            if (res.isSuccess) showMessage("Куплено: ${c.name}")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyShopItem(p, c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price)
             if (res.isSuccess) showMessage("Куплено: ${c.name}")
@@ -451,6 +601,19 @@ class GameViewModel(
 
     fun upgradeStat(statKey: String, labelRu: String) {
         val p = profileState.value ?: return
+        if (offlineStore != null) {
+            val tier = when (statKey) {
+                "hpUpgrade" -> p.hpUpgrade.toInt()
+                "damageUpgrade" -> p.damageUpgrade.toInt()
+                "defenseUpgrade" -> p.defenseUpgrade.toInt()
+                "speedUpgrade" -> p.speedUpgrade.toInt()
+                else -> 0
+            }
+            val res = offlineStore.buyUpgrade(statKey, GameCatalog.upgradeCost(tier))
+            if (res.isSuccess) showMessage("Улучшено: $labelRu +1!")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не хватает монет")
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyUpgrade(p, statKey)
             if (res.isSuccess) showMessage("Улучшено: $labelRu +1!")
@@ -459,7 +622,7 @@ class GameViewModel(
     }
 
     fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
-        if (!isInForeground || _currentScreen.value != AppScreen.PLAY) return
+        if (isOffline || !isInForeground || _currentScreen.value != AppScreen.PLAY) return
         val p = profileState.value ?: return
         val mapId = _selectedMapId.value
         gameEngine.allyOnlineCount = roomPlayersState.value.count { it.userId != currentUserId }
@@ -518,6 +681,16 @@ class GameViewModel(
     fun buyDrone(droneId: String) {
         val p = profileState.value ?: return
         val d = ExtraCatalog.droneById(droneId) ?: return
+        if (offlineStore != null) {
+            val res = offlineStore.buyShopItem(d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price)
+            if (res.isSuccess) {
+                extrasStore.setDrone(d.id)
+                showMessage("Куплен и активирован: ${d.name}")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки дрона")
+            }
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyShopItem(p, d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price)
             if (res.isSuccess) {
@@ -538,6 +711,16 @@ class GameViewModel(
     fun buyCosmetic(cosmeticId: String) {
         val p = profileState.value ?: return
         val c = ExtraCatalog.cosmeticById(cosmeticId) ?: return
+        if (offlineStore != null) {
+            val res = offlineStore.buyShopItem(c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price)
+            if (res.isSuccess) {
+                equipCosmetic(c.id)
+                showMessage("Куплено: ${c.name}")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+            }
+            return
+        }
         viewModelScope.launch {
             val res = repository.buyShopItem(p, c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price)
             if (res.isSuccess) {
@@ -578,6 +761,11 @@ class GameViewModel(
         if (quest.id in ex.claimedQuestIds) return
         if (questProgress(quest, p) < quest.target) return
         extrasStore.markQuestClaimed(quest.id)
+        if (offlineStore != null) {
+            offlineStore.grantGameplayReward(quest.rewardCoins, quest.rewardXp)
+            showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+            return
+        }
         viewModelScope.launch {
             repository.grantGameplayReward(p, quest.rewardCoins, quest.rewardXp)
             showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
@@ -585,6 +773,10 @@ class GameViewModel(
     }
 
     fun sendChatMessage(text: String) {
+        if (isOffline) {
+            showMessage("Чат доступен только онлайн")
+            return
+        }
         val clean = text.trim().take(120)
         if (clean.isEmpty()) return
         val p = profileState.value ?: return
@@ -600,6 +792,10 @@ class GameViewModel(
     fun sendQuickPing(label: String, color: Long) {
         val p = profileState.value ?: return
         gameEngine.addOrRefreshWorldPing("local_${System.currentTimeMillis()}", gameEngine.playerX, gameEngine.playerY, label, color)
+        if (isOffline) {
+            showMessage("Метка на карте: $label")
+            return
+        }
         viewModelScope.launch {
             repository.postRoomEvent(
                 _selectedMapId.value, p.nickname, "PING",
@@ -611,6 +807,10 @@ class GameViewModel(
     }
 
     fun sendGiftCoins(recipientUid: String, amount: Int) {
+        if (isOffline) {
+            showMessage("Подарки доступны только онлайн")
+            return
+        }
         val p = profileState.value ?: return
         viewModelScope.launch {
             val res = repository.sendGiftCoins(p, recipientUid, amount)
@@ -620,6 +820,10 @@ class GameViewModel(
     }
 
     fun sendGiftMedkit(recipientUid: String) {
+        if (isOffline) {
+            showMessage("Подарки доступны только онлайн")
+            return
+        }
         val p = profileState.value ?: return
         val med = inventoryState.value.firstOrNull { it.itemDefId == "medkit_s" && it.quantity > 0L }
         viewModelScope.launch {
@@ -630,6 +834,7 @@ class GameViewModel(
     }
 
     fun claimGift(gift: PlayerGift) {
+        if (isOffline) return
         val p = profileState.value ?: return
         viewModelScope.launch {
             val res = repository.claimGift(p, gift)
@@ -643,6 +848,10 @@ class GameViewModel(
     }
 
     fun refreshLeaderboard() {
+        if (isOffline) {
+            showMessage("Таблица лидеров доступна только онлайн")
+            return
+        }
         val p = profileState.value ?: return
         viewModelScope.launch {
             repository.syncLeaderboard(p, extrasState.value.bestWave)
@@ -816,6 +1025,7 @@ class GameViewModel(
         isInForeground = false
         presenceJob?.cancel()
         bossSyncJob?.cancel()
+        if (isOffline) return
         val mapId = _selectedMapId.value
         cleanupScope.launch {
             repository.removePlayerPresence(mapId)

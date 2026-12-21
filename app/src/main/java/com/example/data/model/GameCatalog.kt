@@ -135,95 +135,95 @@ object GameCatalog {
 
     val weapons = listOf(
         WeaponDef(
-            id = "rusty_pistol", name = "Пистолет «Искра»", rarity = ItemRarity.COMMON,
+            id = "rusty_pistol", name = "Пистолет «Кольт»", rarity = ItemRarity.COMMON,
             damage = 18, magSize = 12, reloadSec = 1.0f, fireCooldownSec = 0.32f,
             spreadDeg = 2.0f, pellets = 1, bulletSpeed = 720f, bulletColor = 0xFFFFD54FL,
-            price = 0, description = "Надёжный стартовый пистолет с быстрой перезарядкой."
+            price = 0, description = "Потёртый армейский пистолет выжившего. Надёжный и быстрый."
         ),
         WeaponDef(
-            id = "smg_viper", name = "ПП «Гадюка»", rarity = ItemRarity.RARE,
+            id = "smg_viper", name = "ПП «Узи»", rarity = ItemRarity.RARE,
             damage = 12, magSize = 28, reloadSec = 1.35f, fireCooldownSec = 0.08f,
-            spreadDeg = 7.5f, pellets = 1, bulletSpeed = 760f, bulletColor = 0xFF38BDF8L,
-            price = 320, description = "Сверхбыстрая очередь для ближнего и среднего боя."
+            spreadDeg = 7.5f, pellets = 1, bulletSpeed = 760f, bulletColor = 0xFFFDE047L,
+            price = 320, description = "Шквальный огонь от толпы зомби на ближней дистанции."
         ),
         WeaponDef(
-            id = "shotgun_boom", name = "Дробовик «Гром»", rarity = ItemRarity.RARE,
+            id = "shotgun_boom", name = "Дробовик «Обрез»", rarity = ItemRarity.RARE,
             damage = 14, magSize = 6, reloadSec = 1.7f, fireCooldownSec = 0.75f,
-            spreadDeg = 19.0f, pellets = 5, bulletSpeed = 660f, bulletColor = 0xFFFF8A65L,
-            price = 480, description = "Мощный залп из 5 дробин с паузой на досыл патрона."
+            spreadDeg = 19.0f, pellets = 5, bulletSpeed = 660f, bulletColor = 0xFFFB923CL,
+            price = 480, description = "Мощный залп картечи из 5 дробин — разносит нежить в клочья."
         ),
         WeaponDef(
-            id = "plasma_rifle", name = "Плазма-винтовка", rarity = ItemRarity.EPIC,
+            id = "plasma_rifle", name = "Автомат «АК-47»", rarity = ItemRarity.EPIC,
             damage = 34, magSize = 18, reloadSec = 1.45f, fireCooldownSec = 0.18f,
-            spreadDeg = 1.5f, pellets = 1, bulletSpeed = 900f, bulletColor = 0xFF00E5FFL,
-            price = 880, description = "Быстрый энергетический импульс высокой точности и урона."
+            spreadDeg = 1.5f, pellets = 1, bulletSpeed = 900f, bulletColor = 0xFFFBBF24L,
+            price = 880, description = "Легендарный штурмовой автомат с убойной очередью."
         ),
         WeaponDef(
-            id = "frost_cannon", name = "Крио-пушка", rarity = ItemRarity.EPIC,
+            id = "frost_cannon", name = "Крио-ружьё «Азот»", rarity = ItemRarity.EPIC,
             damage = 44, magSize = 10, reloadSec = 1.8f, fireCooldownSec = 0.52f,
-            spreadDeg = 2.5f, pellets = 1, bulletSpeed = 820f, bulletColor = 0xFF80DEEA,
-            price = 1250, frostSlow = true, description = "Замедляет врагов и босса тяжёлыми ледяными зарядами."
+            spreadDeg = 2.5f, pellets = 1, bulletSpeed = 820f, bulletColor = 0xFF7DD3FCL,
+            price = 1250, frostSlow = true, description = "Баллон с жидким азотом: замедляет зомби и огромных боссов."
         ),
         WeaponDef(
-            id = "solar_railgun", name = "Рельсотрон «Заря»", rarity = ItemRarity.LEGENDARY,
+            id = "solar_railgun", name = "Снайперка «СВД»", rarity = ItemRarity.LEGENDARY,
             damage = 88, magSize = 6, reloadSec = 1.95f, fireCooldownSec = 1.05f,
-            spreadDeg = 0f, pellets = 1, bulletSpeed = 1200f, bulletColor = 0xFFFFB800L,
-            price = 2100, piercing = true, description = "Долгая зарядка, пробивает врагов насквозь лучом."
+            spreadDeg = 0f, pellets = 1, bulletSpeed = 1200f, bulletColor = 0xFFE5A93BL,
+            price = 2100, piercing = true, description = "Тяжёлый бронебойный выстрел, пробивающий зомби насквозь."
         ),
         WeaponDef(
-            id = "omega_annihilator", name = "Аннигилятор «Омега»", rarity = ItemRarity.LEGENDARY,
+            id = "omega_annihilator", name = "Пулемёт «Мясорубка»", rarity = ItemRarity.LEGENDARY,
             damage = 500, magSize = 10, reloadSec = 1.1f, fireCooldownSec = 0.90f,
-            spreadDeg = 0f, pellets = 1, bulletSpeed = 1600f, bulletColor = 0xFFFF1744L,
+            spreadDeg = 0f, pellets = 1, bulletSpeed = 1600f, bulletColor = 0xFFDC2626L,
             price = 1_000_000, piercing = true, oneShot = true,
-            description = "Мифическое супероружие. Уничтожает любого врага и босса с одного выстрела."
+            description = "Тяжёлый многоствольный пулемёт. Уничтожает любого зомби и босса с одного выстрела."
         ),
         WeaponDef(
-            id = "admin_reaper", name = "Жнец Карты [АДМИН]", rarity = ItemRarity.LEGENDARY,
+            id = "admin_reaper", name = "Гранатомёт «Судный День» [АДМИН]", rarity = ItemRarity.LEGENDARY,
             damage = 500, magSize = 20, reloadSec = 0.6f, fireCooldownSec = 0.15f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1800f, bulletColor = 0xFFD946EFL,
             price = 0, piercing = true, oneShot = true, mapWipe = true, adminOnly = true,
-            description = "Эксклюзивное оружие администратора: каждый выстрел стирает всех врагов и босса на карте."
+            description = "Эксклюзивное оружие администратора: каждый выстрел зачищает всю карту."
         )
     )
 
     val armors = listOf(
         ArmorDef(
-            id = "cloth_vest", name = "Тканевый жилет", rarity = ItemRarity.COMMON,
-            defense = 8, bonusHp = 15, shieldPoints = 30, price = 0, colorHex = "#64748B",
-            description = "Лёгкая стартовая защита для новобранцев."
+            id = "cloth_vest", name = "Кожанка выжившего", rarity = ItemRarity.COMMON,
+            defense = 8, bonusHp = 15, shieldPoints = 30, price = 0, colorHex = "#6B7280",
+            description = "Потрёпанная плотная куртка — базовая защита от укусов."
         ),
         ArmorDef(
-            id = "tactical_rig", name = "Тактический броник", rarity = ItemRarity.RARE,
-            defense = 20, bonusHp = 45, shieldPoints = 60, price = 300, colorHex = "#38BDF8",
-            description = "Усиленные кевларовые пластины и подсумки."
+            id = "tactical_rig", name = "Бронежилет полиции", rarity = ItemRarity.RARE,
+            defense = 20, bonusHp = 45, shieldPoints = 60, price = 300, colorHex = "#3B82F6",
+            description = "Кевларовые пластины и подсумки для патронов."
         ),
         ArmorDef(
-            id = "exo_shell", name = "Экзо-панцирь", rarity = ItemRarity.EPIC,
-            defense = 34, bonusHp = 85, shieldPoints = 100, price = 780, colorHex = "#A855F7",
-            description = "Силовой каркас с энерго-полем поглощения урона."
+            id = "exo_shell", name = "Костюм спецназа", rarity = ItemRarity.EPIC,
+            defense = 34, bonusHp = 85, shieldPoints = 100, price = 780, colorHex = "#57534E",
+            description = "Усиленная тяжёлая броня для рейдов в заражённый сектор."
         ),
         ArmorDef(
-            id = "cyber_aegis", name = "Кибер-Эгида", rarity = ItemRarity.EPIC,
-            defense = 46, bonusHp = 120, shieldPoints = 135, price = 1300, colorHex = "#00E5FF",
-            description = "Адаптивная нано-броня сектора Омега."
+            id = "cyber_aegis", name = "Комплект химзащиты", rarity = ItemRarity.EPIC,
+            defense = 46, bonusHp = 120, shieldPoints = 135, price = 1300, colorHex = "#65A30D",
+            description = "Герметичный бронекостюм с защитой от пуль скелетов."
         ),
         ArmorDef(
-            id = "titan_core", name = "Броня Титана", rarity = ItemRarity.LEGENDARY,
-            defense = 62, bonusHp = 180, shieldPoints = 190, price = 2300, colorHex = "#FFB800",
-            description = "Легендарный экзо-костюм, созданный для охоты на боссов."
+            id = "titan_core", name = "Экзоскелет «Гризли»", rarity = ItemRarity.LEGENDARY,
+            defense = 62, bonusHp = 180, shieldPoints = 190, price = 2300, colorHex = "#E5A93B",
+            description = "Легендарная армейская броня для охоты на мутантов-боссов."
         )
     )
 
     val consumables = listOf(
         ConsumableDef(
-            id = "medkit_s", name = "Аптечка", rarity = ItemRarity.COMMON,
+            id = "medkit_s", name = "Аптечка и бинты", rarity = ItemRarity.COMMON,
             healHp = 60, healArmor = 0, price = 60,
-            description = "Мгновенно восстанавливает +60 здоровья в бою."
+            description = "Перевязка ранений: мгновенно +60 здоровья в бою."
         ),
         ConsumableDef(
-            id = "shield_cell", name = "Батарея щита", rarity = ItemRarity.RARE,
+            id = "shield_cell", name = "Бронепластина", rarity = ItemRarity.RARE,
             healHp = 0, healArmor = 65, price = 75,
-            description = "Мгновенно восстанавливает +65 очков брони."
+            description = "Стальная вставка в жилет: мгновенно +65 брони."
         )
     )
 
@@ -299,16 +299,16 @@ object GameCatalog {
         )
         return GameMapDef(
             id = "ruins",
-            name = "Древние Руины",
-            subtitle = "Огромный храмовый комплекс, сад и Каменный Голем",
+            name = "Заражённый Город",
+            subtitle = "Разрушенные дома, дворы и Зомби-Мясник",
             worldSize = 2800f,
-            floorColor = 0xFF1D3324L,
-            floorAltColor = 0xFF233B2BL,
-            wallColor = 0xFF475569L,
-            wallTopColor = 0xFF64748BL,
-            accentColor = 0xFF22C55EL,
+            floorColor = 0xFF1E2918L,
+            floorAltColor = 0xFF24301EL,
+            wallColor = 0xFF3A3D39L,
+            wallTopColor = 0xFF5A5E58L,
+            accentColor = 0xFF65A30DL,
             bossType = "GOLEM",
-            bossName = "Каменный Голем",
+            bossName = "Зомби-Мясник",
             bossMaxHp = 1400,
             difficulty = 1,
             playerSpawnX = 420f,
@@ -417,16 +417,16 @@ object GameCatalog {
         )
         return GameMapDef(
             id = "cyber_city",
-            name = "Неоновый Сектор",
-            subtitle = "Неоновые проспекты, склады и Меха-Дрон Омега",
+            name = "Промзона",
+            subtitle = "Заброшенные цеха, склады и Чумной Громила",
             worldSize = 2800f,
-            floorColor = 0xFF111827L,
-            floorAltColor = 0xFF162033L,
-            wallColor = 0xFF1E3A5FL,
-            wallTopColor = 0xFF00E5FFL,
-            accentColor = 0xFF00E5FFL,
+            floorColor = 0xFF191D1AL,
+            floorAltColor = 0xFF202521L,
+            wallColor = 0xFF343A35L,
+            wallTopColor = 0xFF687069L,
+            accentColor = 0xFF84CC16L,
             bossType = "MECHA",
-            bossName = "Меха-Дрон Омега",
+            bossName = "Чумной Громила",
             bossMaxHp = 2000,
             difficulty = 2,
             coinMultiplier = 1.4f,
@@ -531,16 +531,16 @@ object GameCatalog {
         )
         return GameMapDef(
             id = "lava_core",
-            name = "Лавовый Реактор",
-            subtitle = "Базальтовые мосты, лава-каналы и Огненный Титан",
+            name = "Пепельный Сектор",
+            subtitle = "Выжженные мосты, пожары и Огненный Мутант",
             worldSize = 2800f,
-            floorColor = 0xFF241417L,
-            floorAltColor = 0xFF2E191CL,
-            wallColor = 0xFF451A1AL,
-            wallTopColor = 0xFFF97316L,
-            accentColor = 0xFFFF6D00L,
+            floorColor = 0xFF221714L,
+            floorAltColor = 0xFF2B1E1AL,
+            wallColor = 0xFF3E2620L,
+            wallTopColor = 0xFFD97706L,
+            accentColor = 0xFFEA580CL,
             bossType = "TITAN",
-            bossName = "Огненный Титан",
+            bossName = "Огненный Мутант",
             bossMaxHp = 2800,
             difficulty = 3,
             coinMultiplier = 1.9f,

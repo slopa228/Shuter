@@ -181,8 +181,8 @@ fun ChatAndPingPanel(
 
     Surface(
         color = VoidBg.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier.border(1.5.dp, ElectricCyan.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+        shape = RoundedCornerShape(4.dp),
+        modifier = modifier.border(2.dp, SlateBorder, RoundedCornerShape(4.dp))
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -272,9 +272,9 @@ fun CompactSideDockButton(
     Box(
         modifier = Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(SlateSurface.copy(alpha = 0.88f))
-            .border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(4.dp))
+            .background(SlateSurface.copy(alpha = 0.90f))
+            .border(1.5.dp, SlateBorder, RoundedCornerShape(4.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {

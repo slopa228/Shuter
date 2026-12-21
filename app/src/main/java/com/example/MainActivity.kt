@@ -4,29 +4,40 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -73,14 +84,37 @@ private fun AppRoot() {
     val auth = Firebase.auth
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
+    var offlineMode by rememberSaveable { mutableStateOf(false) }
 
-    if (user == null) {
-        AuthScreen(onAuthSuccess = {})
-    } else {
-        key(user.uid) {
-            AuthenticatedGameHost(
-                currentUserId = user.uid,
-                displayName = user.displayName ?: "Боец"
+    LaunchedEffect(user) {
+        if (user != null) offlineMode = false
+    }
+
+    when {
+        user != null -> {
+            key(user.uid) {
+                AuthenticatedGameHost(
+                    currentUserId = user.uid,
+                    displayName = user.displayName ?: "Боец",
+                    isOffline = false,
+                    onExitOffline = {}
+                )
+            }
+        }
+        offlineMode -> {
+            key("offline_local") {
+                AuthenticatedGameHost(
+                    currentUserId = "offline_local",
+                    displayName = "Боец",
+                    isOffline = true,
+                    onExitOffline = { offlineMode = false }
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                onAuthSuccess = { offlineMode = false },
+                onPlayOffline = { offlineMode = true }
             )
         }
     }
@@ -89,10 +123,12 @@ private fun AppRoot() {
 @Composable
 private fun AuthenticatedGameHost(
     currentUserId: String,
-    displayName: String
+    displayName: String,
+    isOffline: Boolean,
+    onExitOffline: () -> Unit
 ) {
     val viewModel: GameViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_${isOffline}",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
@@ -102,7 +138,8 @@ private fun AuthenticatedGameHost(
                     repository = GameRepository(db),
                     currentUserId = currentUserId,
                     userDisplayName = displayName,
-                    appContext = app.applicationContext
+                    appContext = app.applicationContext,
+                    isOffline = isOffline
                 )
             }
         }
@@ -145,11 +182,9 @@ private fun AuthenticatedGameHost(
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
-    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(feedback) {
-        val msg = feedback
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
+        if (!feedback.isNullOrBlank()) {
+            delay(2_100L)
             viewModel.clearMessage()
         }
     }
@@ -159,18 +194,11 @@ private fun AuthenticatedGameHost(
         inventory.firstOrNull { it.itemDefId == "medkit_s" }?.quantity?.toInt() ?: 0
     }
 
-    Scaffold(
-        containerColor = VoidBg,
-        snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data ->
-                Snackbar(
-                    snackbarData = data,
-                    containerColor = SlateRaised,
-                    contentColor = AmberGold
-                )
-            }
-        }
-    ) { _ ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VoidBg)
+    ) {
         if (isInitializing) {
             Box(
                 modifier = Modifier
@@ -207,6 +235,7 @@ private fun AuthenticatedGameHost(
                     giftCount = incomingGifts.size,
                     cameraZoom = cameraZoom,
                     isAdmin = isAdmin,
+                    isOffline = isOffline,
                     medkitCount = medkitCount,
                     onZoomChange = { viewModel.setZoom(it) },
                     onSyncTick = { shooting, syncBoss -> viewModel.pushPresenceSnapshot(shooting, syncBoss) },
@@ -214,6 +243,7 @@ private fun AuthenticatedGameHost(
                     onTriggerUlt = { viewModel.triggerHeroUlt() },
                     onSendChat = { viewModel.sendChatMessage(it) },
                     onSendPing = { label, col -> viewModel.sendQuickPing(label, col) },
+                    onExitOffline = onExitOffline,
                     onNavigate = { viewModel.navigateTo(it) }
                 )
                 AppScreen.MAPS -> MapsScreen(
@@ -279,6 +309,33 @@ private fun AuthenticatedGameHost(
                     onToggleGodMode = { viewModel.toggleGodMode() },
                     onWipeMap = { viewModel.adminWipeMap() },
                     onGiveAdminWeapon = { viewModel.adminGiveMapWipeWeapon() }
+                )
+            }
+        }
+
+        // Compact non-blocking top-center reward/status toast pill so it NEVER covers bottom Hub menu, Shop, Admin, or joysticks
+        AnimatedVisibility(
+            visible = !feedback.isNullOrBlank(),
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = 60.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Surface(
+                color = SlateRaised.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
+            ) {
+                Text(
+                    text = feedback.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AmberGold,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
         }

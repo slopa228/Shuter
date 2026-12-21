@@ -21,11 +21,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,7 +60,10 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBg
 
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    onAuthSuccess: () -> Unit,
+    onPlayOffline: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
@@ -118,7 +123,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     .border(2.dp, AmberGold, RoundedCornerShape(10.dp))
             ) {
                 Text(
-                    text = "ONLINE 2D SHOOTER",
+                    text = "ZOMBIE SURVIVAL RPG",
                     style = MaterialTheme.typography.labelSmall,
                     color = AmberGold,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -137,7 +142,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Сражайся с боссами, открывай сундуки, прокачивай героя и играй онлайн в реальном времени.",
+                text = "Отбивайся от толп зомби, стреляющих скелетов и мутантов-боссов. Играй с друзьями онлайн или без интернета!",
                 style = MaterialTheme.typography.bodyLarge,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -204,6 +209,27 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 } else {
                     Text("ВОЙТИ ЧЕРЕЗ GOOGLE", style = MaterialTheme.typography.labelLarge)
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onPlayOffline,
+                enabled = !isLoading,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SlateRaised.copy(alpha = 0.72f),
+                    contentColor = ElectricCyan
+                ),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, ElectricCyan.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("offline_play_button")
+            ) {
+                Icon(Icons.Default.WifiOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("ИГРАТЬ БЕЗ ИНТЕРНЕТА (ОФЛАЙН)", style = MaterialTheme.typography.labelLarge)
             }
 
             if (errorMessage != null) {
