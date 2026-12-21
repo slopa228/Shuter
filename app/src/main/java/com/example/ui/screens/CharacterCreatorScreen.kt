@@ -61,9 +61,13 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBg
 
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.example.data.local.LocalExtrasState
+
 @Composable
 fun CharacterCreatorScreen(
     profile: PlayerProfile,
+    extras: LocalExtrasState = LocalExtrasState(),
     canGoBack: Boolean,
     onBack: () -> Unit,
     onSave: (nickname: String, skin: String, hairStyle: Int, hairColor: String, outfit: String) -> Unit
@@ -80,20 +84,15 @@ fun CharacterCreatorScreen(
 
     val armorHex = remember(profile.equippedArmorId) { GameCatalog.armorById(profile.equippedArmorId)?.colorHex }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBg)
             .safeDrawingPadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 600.dp)
-                .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
+
+        val headerBlock: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -106,127 +105,194 @@ fun CharacterCreatorScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text("ПЕРСОНАЖ", style = MaterialTheme.typography.headlineLarge, color = AmberGold)
-                    Text("Настрой внешность — можно менять в любой момент", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text("Внешность, крылья и аура", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Live pixel preview card
+        val previewCard: @Composable (Modifier) -> Unit = { mod ->
             Surface(
                 color = SlateSurface,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(2.dp, ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                modifier = mod.border(2.dp, ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(132.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(VoidBg)
-                            .border(1.dp, SlateBorder, RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
+                if (isLandscape) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PixelCharacterPreview(
-                            skinHex = skin,
-                            hairStyle = hairStyle,
-                            hairHex = hairColor,
-                            outfitHex = outfit,
-                            weaponId = profile.equippedWeaponId,
-                            armorHex = armorHex,
-                            modifier = Modifier.size(116.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(144.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VoidBg)
+                                .border(1.dp, SlateBorder, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PixelCharacterPreview(
+                                skinHex = skin,
+                                hairStyle = hairStyle,
+                                hairHex = hairColor,
+                                outfitHex = outfit,
+                                weaponId = profile.equippedWeaponId,
+                                armorHex = armorHex,
+                                wingsId = extras.equippedWingsId,
+                                auraId = extras.equippedAuraId,
+                                modifier = Modifier.size(128.dp)
+                            )
+                        }
                         Text(nickname.ifBlank { "Боец" }, style = MaterialTheme.typography.headlineSmall, color = Color.White)
                         Text("Ур. ${profile.level}  •  ${profile.coins} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold)
-                        Text("HP: ${profile.maxHp}   Броня: ${profile.maxArmor}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
-                        Text("Защита: ${profile.defenseRating}   Убийств: ${profile.totalKills}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text("HP: ${profile.maxHp}  •  Щит: ${profile.maxArmor}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = {
+                                val clean = nickname.trim().let { if (it.length < 2) "Боец" else it }
+                                onSave(clean, skin, hairStyle, hairColor, outfit)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_character_button")
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("СОХРАНИТЬ", style = MaterialTheme.typography.labelLarge)
+                        }
                     }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            OutlinedTextField(
-                value = nickname,
-                onValueChange = { if (it.length <= 20) nickname = it },
-                label = { Text("Никнейм (2–20 символов)") },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = ElectricCyan,
-                    unfocusedBorderColor = SlateBorder,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("nickname_input")
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-            ColorPickerSection("Цвет кожи", GameCatalog.skinPalette, skin) { skin = it }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            Text("Причёска", style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                itemsIndexed(GameCatalog.hairStyleNames) { idx, label ->
-                    val selected = idx == hairStyle
-                    Surface(
-                        color = if (selected) ElectricCyan else SlateRaised,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .border(1.5.dp, if (selected) Color.White else SlateBorder, RoundedCornerShape(8.dp))
-                            .clickable { hairStyle = idx }
-                            .testTag("hair_style_$idx")
+                } else {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = label,
-                            color = if (selected) VoidBg else Color.White,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(132.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VoidBg)
+                                .border(1.dp, SlateBorder, RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PixelCharacterPreview(
+                                skinHex = skin,
+                                hairStyle = hairStyle,
+                                hairHex = hairColor,
+                                outfitHex = outfit,
+                                weaponId = profile.equippedWeaponId,
+                                armorHex = armorHex,
+                                wingsId = extras.equippedWingsId,
+                                auraId = extras.equippedAuraId,
+                                modifier = Modifier.size(116.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(nickname.ifBlank { "Боец" }, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                            Text("Ур. ${profile.level}  •  ${profile.coins} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                            Text("HP: ${profile.maxHp}   Броня: ${profile.maxArmor}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                            Text("Защита: ${profile.defenseRating}   Убийств: ${profile.totalKills}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            ColorPickerSection("Цвет волос", GameCatalog.hairPalette, hairColor) { hairColor = it }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            ColorPickerSection("Цвет одежды", GameCatalog.outfitPalette, outfit) { outfit = it }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = {
-                    val clean = nickname.trim().let { if (it.length < 2) "Боец" else it }
-                    onSave(clean, skin, hairStyle, hairColor, outfit)
-                },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("save_character_button")
+        val controlsColumn: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                modifier = mod.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(if (canGoBack) "СОХРАНИТЬ И В БОЙ" else "СОЗДАТЬ И НАЧАТЬ ИГРУ", style = MaterialTheme.typography.labelLarge)
-            }
+                OutlinedTextField(
+                    value = nickname,
+                    onValueChange = { if (it.length <= 20) nickname = it },
+                    label = { Text("Никнейм (2–20 символов)") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ElectricCyan,
+                        unfocusedBorderColor = SlateBorder,
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth().testTag("nickname_input")
+                )
+                ColorPickerSection("Цвет кожи", GameCatalog.skinPalette, skin) { skin = it }
+                Column {
+                    Text("Причёска", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(end = 8.dp)
+                    ) {
+                        itemsIndexed(GameCatalog.hairStyleNames) { idx, label ->
+                            val selected = idx == hairStyle
+                            Surface(
+                                color = if (selected) ElectricCyan else SlateRaised,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .border(1.5.dp, if (selected) Color.White else SlateBorder, RoundedCornerShape(8.dp))
+                                    .clickable { hairStyle = idx }
+                                    .testTag("hair_style_$idx")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) VoidBg else Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                ColorPickerSection("Цвет волос", GameCatalog.hairPalette, hairColor) { hairColor = it }
+                ColorPickerSection("Цвет одежды", GameCatalog.outfitPalette, outfit) { outfit = it }
 
-            Spacer(modifier = Modifier.height(24.dp))
+                if (!isLandscape) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val clean = nickname.trim().let { if (it.length < 2) "Боец" else it }
+                            onSave(clean, skin, hairStyle, hairColor, outfit)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).testTag("save_character_button")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (canGoBack) "СОХРАНИТЬ И В БОЙ" else "СОЗДАТЬ И НАЧАТЬ ИГРУ", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        if (isLandscape) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                headerBlock()
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    previewCard(Modifier.width(260.dp))
+                    controlsColumn(Modifier.weight(1f))
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.Center)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                headerBlock()
+                Spacer(modifier = Modifier.height(14.dp))
+                previewCard(Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(14.dp))
+                controlsColumn(Modifier.weight(1f))
+            }
         }
     }
 }

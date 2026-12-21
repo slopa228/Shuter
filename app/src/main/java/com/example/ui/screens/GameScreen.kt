@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,17 +19,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backpack
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TouchApp
@@ -69,7 +73,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.LocalExtrasState
+import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
+import com.example.data.model.HeroClass
 import com.example.data.model.PlayerProfile
 import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
@@ -78,12 +85,16 @@ import com.example.data.model.RoomPlayer
 import com.example.game.GameEngine
 import com.example.ui.AppScreen
 import com.example.ui.components.drawBossSprite
+import com.example.ui.components.drawBreakableWall
+import com.example.ui.components.drawCompanionDrone
 import com.example.ui.components.drawEnemySprite
 import com.example.ui.components.drawMapWorldLayer
 import com.example.ui.components.drawMinimapOverlay
 import com.example.ui.components.drawPixelChest
 import com.example.ui.components.drawRemotePlayer
+import com.example.ui.components.drawTeleporterPad
 import com.example.ui.components.drawTopDownPlayer
+import com.example.ui.components.drawTrapPad
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.DangerCrimson
 import com.example.ui.theme.ElectricCyan
@@ -109,41 +120,59 @@ private data class HudSnapshot(
     val ammoInMag: Int = 12,
     val maxAmmo: Int = 12,
     val reloading: Boolean = false,
+    val fireReadyFraction: Float = 1f,
+    val ultReadyFraction: Float = 1f,
+    val ultCooldownSec: Float = 0f,
     val nearChest: Boolean = false,
     val mapName: String = "",
     val explorationPct: Int = 0,
     val bossAlive: Boolean = true,
+    val bossGolden: Boolean = false,
     val bossName: String = "",
     val bossHp: Int = 1,
     val bossMaxHp: Int = 1,
     val bossPhase: Int = 1,
-    val bossDist: Float = 9999f
+    val bossDist: Float = 9999f,
+    val survivalWave: Int = 1,
+    val isSurvival: Boolean = false,
+    val enemiesLeft: Int = 0
 )
 
 @Composable
 fun GameScreen(
     engine: GameEngine,
     profile: PlayerProfile,
+    extras: LocalExtrasState,
     currentUserId: String,
     remotePlayers: List<RoomPlayer>,
     remoteChests: List<RoomChest>,
     remoteBoss: RoomBoss?,
     recentEvents: List<RoomEvent>,
+    giftCount: Int,
     cameraZoom: Float,
     isAdmin: Boolean,
     medkitCount: Int,
     onZoomChange: (Float) -> Unit,
     onSyncTick: (shooting: Boolean, syncBoss: Boolean) -> Unit,
     onUseMedkit: () -> Unit,
+    onTriggerUlt: () -> Unit,
+    onSendChat: (String) -> Unit,
+    onSendPing: (String, Long) -> Unit,
     onNavigate: (AppScreen) -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
     var joyX by remember { mutableFloatStateOf(0f) }
     var joyY by remember { mutableFloatStateOf(0f) }
+    var aimX by remember { mutableFloatStateOf(0f) }
+    var aimY by remember { mutableFloatStateOf(0f) }
     var firing by remember { mutableStateOf(false) }
     var showMinimap by remember { mutableStateOf(true) }
+    var showChat by remember { mutableStateOf(false) }
+    var expandSideDock by remember { mutableStateOf(true) }
     var renderTrigger by remember { mutableLongStateOf(0L) }
     var elapsedSec by remember { mutableFloatStateOf(0f) }
+    val heroClass = remember(extras.heroClassId) { HeroClass.byId(extras.heroClassId) }
+
     var hud by remember {
         mutableStateOf(
             HudSnapshot(
@@ -154,27 +183,28 @@ fun GameScreen(
                 alive = engine.alive,
                 mapName = engine.mapDef.name,
                 bossAlive = engine.boss.alive,
+                bossGolden = engine.boss.isGolden,
                 bossName = engine.mapDef.bossName,
                 bossHp = engine.boss.hp,
                 bossMaxHp = engine.boss.maxHp,
-                bossPhase = engine.boss.phase
+                bossPhase = engine.boss.phase,
+                isSurvival = engine.isSurvivalMode(),
+                survivalWave = engine.survivalWave
             )
         )
     }
 
-    // Keep profile stats & remote entities synced into the engine
-    LaunchedEffect(profile) {
-        engine.applyProfileStats(profile)
-    }
-    LaunchedEffect(remoteChests) {
-        engine.applyRemoteChests(remoteChests)
-    }
-    LaunchedEffect(remoteBoss) {
-        engine.applyRemoteBoss(remoteBoss)
+    LaunchedEffect(profile) { engine.applyProfileStats(profile) }
+    LaunchedEffect(remoteChests) { engine.applyRemoteChests(remoteChests) }
+    LaunchedEffect(remoteBoss) { engine.applyRemoteBoss(remoteBoss) }
+    // Push incoming remote team pings into world map
+    LaunchedEffect(recentEvents) {
+        recentEvents.filter { it.eventType == "PING" && it.userId != currentUserId }.take(5).forEach { ev ->
+            engine.addOrRefreshWorldPing(ev.docId, ev.x.toFloat(), ev.y.toFloat(), ev.message.substringAfter(": ").ifBlank { "Метка" }, 0xFF00E5FFL)
+        }
     }
 
-    // Main 60 FPS game loop + ~6 Hz multiplayer Firestore sync
-    LaunchedEffect(engine, profile.equippedWeaponId) {
+    LaunchedEffect(engine, profile.equippedWeaponId, heroClass) {
         var lastNanos = 0L
         var syncAccum = 0f
         while (true) {
@@ -186,13 +216,20 @@ fun GameScreen(
                 val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = nanos
                 elapsedSec += dt
-                val syncBoss = engine.step(dt, joyX, joyY, firing, profile)
+                val syncBoss = engine.step(dt, joyX, joyY, firing, profile, aimX, aimY)
                 syncAccum += dt
                 if (syncAccum >= 0.18f || syncBoss) {
                     syncAccum = 0f
                     onSyncTick(firing, syncBoss)
                 }
                 val bDist = hypot(engine.boss.x - engine.playerX, engine.boss.y - engine.playerY)
+                val activeW = GameCatalog.weaponById(profile.equippedWeaponId)
+                val readyFrac = when {
+                    engine.reloadTimer > 0f -> (1f - engine.reloadTimer / activeW.reloadSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+                    engine.fireCooldown > 0f -> (1f - engine.fireCooldown / activeW.fireCooldownSec.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
+                    else -> 1f
+                }
+                val ultFrac = (1f - engine.ultCooldown / heroClass.cooldownSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
                 val nextHud = HudSnapshot(
                     hp = engine.hp,
                     maxHp = engine.maxHp,
@@ -203,19 +240,24 @@ fun GameScreen(
                     ammoInMag = engine.ammoInMag,
                     maxAmmo = engine.maxAmmo,
                     reloading = engine.reloadTimer > 0f,
+                    fireReadyFraction = readyFrac,
+                    ultReadyFraction = ultFrac,
+                    ultCooldownSec = engine.ultCooldown,
                     nearChest = engine.nearbyChestId != null,
                     mapName = engine.mapDef.name,
                     explorationPct = engine.explorationPercent(),
                     bossAlive = engine.boss.alive,
-                    bossName = engine.mapDef.bossName,
+                    bossGolden = engine.boss.isGolden,
+                    bossName = if (engine.boss.isGolden) "Золотой ${engine.mapDef.bossName}" else engine.mapDef.bossName,
                     bossHp = engine.boss.hp,
                     bossMaxHp = engine.boss.maxHp.coerceAtLeast(1),
                     bossPhase = engine.boss.phase,
-                    bossDist = bDist
+                    bossDist = bDist,
+                    survivalWave = engine.survivalWave,
+                    isSurvival = engine.isSurvivalMode(),
+                    enemiesLeft = engine.enemies.size
                 )
-                if (nextHud != hud) {
-                    hud = nextHud
-                }
+                if (nextHud != hud) hud = nextHud
                 renderTrigger++
             }
         }
@@ -232,15 +274,18 @@ fun GameScreen(
     }
     val weapon = GameCatalog.weaponById(profile.equippedWeaponId)
     val latestEventText = recentEvents.firstOrNull { it.message.isNotBlank() }?.message
+    val droneDef = remember(extras.equippedDroneId) { ExtraCatalog.droneById(extras.equippedDroneId) }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(VoidBg)
     ) {
+        val isLandscape = maxWidth > maxHeight
+
         // FULL-BLEED 2D PIXEL TOP-DOWN WORLD CANVAS
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val tick = renderTrigger // subscribe to 60fps updates
+            val tick = renderTrigger
             val pulse = (sin(tick * 0.08f) + 1f) * 0.5f
             val map = engine.mapDef
             val shakeX = if (engine.screenShake > 0.2f) (Random.nextFloat() - 0.5f) * engine.screenShake * 2f else 0f
@@ -248,30 +293,34 @@ fun GameScreen(
 
             val camX = engine.playerX + shakeX
             val camY = engine.playerY + shakeY
-
             val halfW = (size.width / 2f) / cameraZoom
             val halfH = (size.height / 2f) / cameraZoom
-            val minVisX = camX - halfW - 64f
-            val maxVisX = camX + halfW + 64f
-            val minVisY = camY - halfH - 64f
-            val maxVisY = camY + halfH + 64f
 
             withTransform({
                 translate(left = size.width / 2f, top = size.height / 2f)
                 scale(scaleX = cameraZoom, scaleY = cameraZoom, pivot = Offset.Zero)
                 translate(left = -camX, top = -camY)
             }) {
-                // Detailed viewport-culled biome terrain, roads, landmarks, animated props & walls
                 drawMapWorldLayer(
                     map = map,
-                    minX = minVisX,
-                    maxX = maxVisX,
-                    minY = minVisY,
-                    maxY = maxVisY,
+                    minX = camX - halfW - 64f,
+                    maxX = camX + halfW + 64f,
+                    minY = camY - halfH - 64f,
+                    maxY = camY + halfH + 64f,
                     zoom = cameraZoom,
                     pulse = pulse,
                     timeSec = elapsedSec
                 )
+
+                // Floor traps & teleporters
+                engine.traps.forEach { t -> drawTrapPad(t, engine.isTrapActive(t), engine.isTrapWarning(t)) }
+                engine.teleporters.forEach { tp ->
+                    drawTeleporterPad(tp.ax, tp.ay, tp.color, elapsedSec)
+                    drawTeleporterPad(tp.bx, tp.by, tp.color, elapsedSec)
+                }
+
+                // Breakable secret crates/walls
+                engine.breakables.forEach { bw -> drawBreakableWall(bw) }
 
                 // Chests
                 engine.chests.forEach { chest -> drawPixelChest(chest, pulse) }
@@ -279,10 +328,23 @@ fun GameScreen(
                 // Enemies
                 engine.enemies.forEach { e -> drawEnemySprite(e) }
 
-                // Boss
-                drawBossSprite(engine.boss, map.bossType, pulse)
+                // Boss with laser charge telegraph line
+                drawBossSprite(engine.boss, map.bossType, pulse, engine.playerX, engine.playerY)
 
-                // Remote online players + nicknames
+                // World Team Pings
+                val pingPaint = android.graphics.Paint().apply {
+                    textSize = 18f
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                engine.worldPings.forEach { pg ->
+                    drawCircle(Color(pg.color).copy(alpha = 0.25f + pulse * 0.2f), radius = 36f + pulse * 10f, center = Offset(pg.x, pg.y))
+                    drawCircle(Color(pg.color), radius = 36f, center = Offset(pg.x, pg.y), style = Stroke(3f))
+                    pingPaint.color = pg.color.toInt()
+                    drawContext.canvas.nativeCanvas.drawText(pg.text, pg.x, pg.y - 44f, pingPaint)
+                }
+
+                // Remote online players
                 val textPaint = android.graphics.Paint().apply {
                     color = android.graphics.Color.WHITE
                     textSize = 20f
@@ -294,20 +356,16 @@ fun GameScreen(
                     drawContext.canvas.nativeCanvas.drawText(rp.nickname, rp.x.toFloat(), rp.y.toFloat() - 36f, textPaint)
                 }
 
-                // Local player
+                // Companion drone
+                if (droneDef != null && engine.alive) {
+                    drawCompanionDrone(engine.droneX, engine.droneY, engine.droneAngle, droneDef.colorHex, pulse)
+                }
+
+                // Local player with wings, aura, dome shield, rage ring
                 if (engine.alive) {
                     if (engine.godMode) {
-                        drawCircle(
-                            AmberGold.copy(alpha = 0.24f + pulse * 0.14f),
-                            radius = 34f + pulse * 5f,
-                            center = Offset(engine.playerX, engine.playerY)
-                        )
-                        drawCircle(
-                            AmberGold,
-                            radius = 34f + pulse * 5f,
-                            center = Offset(engine.playerX, engine.playerY),
-                            style = Stroke(3.5f)
-                        )
+                        drawCircle(AmberGold.copy(alpha = 0.24f + pulse * 0.14f), radius = 38f + pulse * 5f, center = Offset(engine.playerX, engine.playerY))
+                        drawCircle(AmberGold, radius = 38f + pulse * 5f, center = Offset(engine.playerX, engine.playerY), style = Stroke(3.5f))
                     }
                     drawTopDownPlayer(
                         x = engine.playerX,
@@ -322,7 +380,12 @@ fun GameScreen(
                         weaponId = profile.equippedWeaponId,
                         hitFlash = engine.hitFlash,
                         muzzleFlash = engine.muzzleFlash,
-                        isLocal = true
+                        isLocal = true,
+                        wingsId = extras.equippedWingsId,
+                        auraId = extras.equippedAuraId,
+                        domeActive = engine.domeTimer > 0f,
+                        rageActive = engine.rageTimer > 0f,
+                        pulse = pulse
                     )
                 }
 
@@ -333,13 +396,13 @@ fun GameScreen(
                     drawCircle(Color.White, b.radius * 0.45f, Offset(b.x, b.y))
                 }
 
-                // Pixel particles
+                // Particles
                 engine.particles.forEach { p ->
                     val alpha = (p.life / p.maxLife).coerceIn(0f, 1f)
                     drawRect(Color(p.color).copy(alpha = alpha), Offset(p.x, p.y), Size(p.size, p.size))
                 }
 
-                // Floating combat numbers & loot popups
+                // Floating text
                 val floatPaint = android.graphics.Paint().apply {
                     textSize = 22f
                     textAlign = android.graphics.Paint.Align.CENTER
@@ -352,36 +415,51 @@ fun GameScreen(
                 }
             }
 
-            // Off-screen boss compass arrow so players can find the boss on big 2800x2800 maps
+            // Off-screen boss compass arrow
             if (engine.boss.alive) {
                 val dx = engine.boss.x - camX
                 val dy = engine.boss.y - camY
                 val screenDist = hypot(dx * cameraZoom, dy * cameraZoom)
-                val edgeR = minOf(size.width, size.height) * 0.36f
+                val edgeR = minOf(size.width, size.height) * 0.37f
                 if (screenDist > edgeR) {
                     val angle = atan2(dy, dx)
                     val ax = size.width / 2f + cos(angle) * edgeR
                     val ay = size.height / 2f + sin(angle) * edgeR
-                    val deg = (angle * 180.0 / PI).toFloat()
-                    rotate(degrees = deg, pivot = Offset(ax, ay)) {
+                    rotate(degrees = (angle * 180.0 / PI).toFloat(), pivot = Offset(ax, ay)) {
                         val arrow = Path().apply {
-                            moveTo(ax + 16f, ay)
-                            lineTo(ax - 10f, ay - 10f)
-                            lineTo(ax - 5f, ay)
-                            lineTo(ax - 10f, ay + 10f)
-                            close()
+                            moveTo(ax + 16f, ay); lineTo(ax - 10f, ay - 10f); lineTo(ax - 5f, ay); lineTo(ax - 10f, ay + 10f); close()
                         }
-                        drawPath(arrow, color = EpicViolet.copy(alpha = 0.9f))
+                        drawPath(arrow, color = if (engine.boss.isGolden) AmberGold else EpicViolet.copy(alpha = 0.9f))
                         drawPath(arrow, color = Color.White, style = Stroke(2f))
                     }
                 }
             }
 
-            // Minimap top-right
+            // Magnet / Omega drone chest pointer arrow
+            if (droneDef?.chestPointer == true) {
+                val nearC = engine.chests.filter { !it.opened }.minByOrNull { hypot(it.x.toFloat() - engine.playerX, it.y.toFloat() - engine.playerY) }
+                if (nearC != null) {
+                    val cdx = nearC.x.toFloat() - camX
+                    val cdy = nearC.y.toFloat() - camY
+                    val distPx = hypot(cdx * cameraZoom, cdy * cameraZoom)
+                    val r = minOf(size.width, size.height) * 0.31f
+                    if (distPx > r) {
+                        val ang = atan2(cdy, cdx)
+                        val px = size.width / 2f + cos(ang) * r
+                        val py = size.height / 2f + sin(ang) * r
+                        rotate(degrees = (ang * 180.0 / PI).toFloat(), pivot = Offset(px, py)) {
+                            drawCircle(AmberGold, radius = 6f, center = Offset(px, py))
+                        }
+                    }
+                }
+            }
+
+            // Minimap placement adjusted cleanly for landscape vs portrait
             if (showMinimap) {
-                val mapPx = 118.dp.toPx()
+                val mapPx = if (isLandscape) 104.dp.toPx() else 112.dp.toPx()
+                val topOffset = if (isLandscape) 66.dp.toPx() else 112.dp.toPx()
                 drawMinimapOverlay(
-                    topLeft = Offset(size.width - mapPx - 12.dp.toPx(), 108.dp.toPx()),
+                    topLeft = Offset(size.width - mapPx - 12.dp.toPx(), topOffset),
                     mapSizePx = mapPx,
                     worldSize = map.worldSize,
                     walls = map.walls,
@@ -392,162 +470,254 @@ fun GameScreen(
                     enemies = engine.enemies,
                     boss = engine.boss,
                     explored = engine.exploredGrid(),
-                    gridSize = engine.gridSize
+                    gridSize = engine.gridSize,
+                    pings = engine.worldPings
                 )
             }
         }
 
-        // --- TOP HUD ---
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-        ) {
+        // --- TOP HUD (ADAPTIVE: ultra-sleek single row in LANDSCAPE!) ---
+        if (isLandscape) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // HP & Armor Card
+                // Left compact HP/Shield card
                 Surface(
-                    color = SlateSurface.copy(alpha = 0.90f),
+                    color = SlateSurface.copy(alpha = 0.88f),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+                    modifier = Modifier.width(196.dp).border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = if (engine.godMode) "HP ∞ GOD" else "HP ${hud.hp}/${hud.maxHp}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (engine.godMode) AmberGold else EmeraldHp
-                            )
+                            Text(if (engine.godMode) "HP ∞" else "${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.labelLarge, color = if (engine.godMode) AmberGold else EmeraldHp, fontSize = 11.sp)
                             Spacer(modifier = Modifier.weight(1f))
-                            Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                            Text("Ур.${profile.level}", style = MaterialTheme.typography.bodyMedium, color = AmberGold, fontSize = 11.sp)
                         }
                         LinearProgressIndicator(
                             progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
                             color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else EmeraldHp,
                             trackColor = VoidBg,
-                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
                         )
                         LinearProgressIndicator(
                             progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
                             color = ElectricCyan,
                             trackColor = VoidBg,
-                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp))
                         )
                     }
                 }
 
-                // Coins & Online badge
-                Surface(
-                    color = SlateSurface.copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        Text("${profile.coins} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold)
-                        Text("Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                // Center: Boss HP bar or Survival Wave badge!
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                    if (hud.isSurvival) {
+                        Surface(
+                            color = VoidBg.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.border(1.5.dp, AmberGold, RoundedCornerShape(8.dp))
+                        ) {
+                            Text(
+                                "ВОЛНА ${hud.survivalWave}  •  Врагов: ${hud.enemiesLeft + if (hud.bossAlive) 1 else 0}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = AmberGold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (hud.bossAlive && (hud.bossDist < 960f || hud.bossHp < hud.bossMaxHp)) {
+                        Surface(
+                            color = VoidBg.copy(alpha = 0.90f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, if (hud.bossGolden) AmberGold else EpicViolet, RoundedCornerShape(8.dp))
+                                .testTag("boss_health_card")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(hud.bossName, style = MaterialTheme.typography.labelLarge, color = if (hud.bossGolden) AmberGold else EpicViolet, fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                                    Text("Ф.${hud.bossPhase} • ${hud.bossHp}/${hud.bossMaxHp}", style = MaterialTheme.typography.bodyMedium, color = AmberGold, fontSize = 10.sp)
+                                }
+                                LinearProgressIndicator(
+                                    progress = { animatedBossProgress },
+                                    color = if (hud.bossGolden) AmberGold else DangerCrimson,
+                                    trackColor = SlateSurface,
+                                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp))
+                                )
+                            }
+                        }
+                    } else if (!latestEventText.isNullOrBlank()) {
+                        Surface(color = VoidBg.copy(alpha = 0.68f), shape = RoundedCornerShape(6.dp)) {
+                            Text(latestEventText, style = MaterialTheme.typography.bodyMedium, color = AmberGold, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Quick Hub + Zoom toolbar row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Right compact controls & coins
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = SlateSurface.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), horizontalAlignment = Alignment.End) {
+                            Text("${ExtraCatalog.formatCoins(profile.coins)} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold, fontSize = 11.sp)
+                            Text("Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan, fontSize = 9.sp)
+                        }
+                    }
                     HudMiniButton(Icons.Default.ZoomOut, "Отдалить") { onZoomChange(cameraZoom - 0.22f) }
                     HudMiniButton(Icons.Default.ZoomIn, "Приблизить") { onZoomChange(cameraZoom + 0.22f) }
-                    HudMiniButton(Icons.Default.Map, "Вся карта") {
-                        onZoomChange(if (cameraZoom > 0.38f) 0.25f else 0.95f)
-                        showMinimap = !showMinimap
-                    }
-                }
-                Surface(
-                    color = SlateSurface.copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = "${hud.mapName} • ${hud.explorationPct}%",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    HudMiniButton(Icons.Default.Map, "Вся карта") { showMinimap = !showMinimap }
+                    HudMiniButton(Icons.Default.Chat, "Чат") { showChat = !showChat }
                 }
             }
 
-            // Boss Health Bar (reactively driven by HudSnapshot so it updates instantly on every hit)
-            if (hud.bossAlive && (hud.bossDist < 920f || hud.bossHp < hud.bossMaxHp)) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    color = VoidBg.copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.5.dp, EpicViolet, RoundedCornerShape(8.dp))
-                        .testTag("boss_health_card")
+            // Landscape collapsible left-edge hub dock
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .safeDrawingPadding()
+                    .padding(start = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompactSideDockButton(Icons.Default.Menu, "Меню", AmberGold) { expandSideDock = !expandSideDock }
+                if (expandSideDock) {
+                    CompactSideDockButton(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
+                    CompactSideDockButton(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
+                    CompactSideDockButton(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
+                    CompactSideDockButton(Icons.Default.EmojiEvents, "Классы и задания", AmberGold, giftCount) { onNavigate(AppScreen.EXTRAS) }
+                    CompactSideDockButton(Icons.Default.Face, "Герой", Color.White) { onNavigate(AppScreen.CREATOR) }
+                    if (isAdmin) {
+                        CompactSideDockButton(Icons.Default.AdminPanelSettings, "Админ", EpicViolet) { onNavigate(AppScreen.ADMIN) }
+                    }
+                }
+            }
+        } else {
+            // PORTRAIT TOP HUD
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .safeDrawingPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("БОСС: ${hud.bossName}", style = MaterialTheme.typography.labelLarge, color = EpicViolet)
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text("Ф.${hud.bossPhase} • ${hud.bossHp}/${hud.bossMaxHp}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                    Surface(
+                        color = SlateSurface.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).border(1.dp, SlateBorder, RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (engine.godMode) "HP ∞ GOD" else "HP ${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.bodyMedium, color = if (engine.godMode) AmberGold else EmeraldHp)
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                            }
+                            LinearProgressIndicator(
+                                progress = { (hud.hp.toFloat() / hud.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                color = if (hud.hp < hud.maxHp * 0.3f) DangerCrimson else EmeraldHp,
+                                trackColor = VoidBg,
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                            )
+                            LinearProgressIndicator(
+                                progress = { if (hud.maxArmor > 0) (hud.armor.toFloat() / hud.maxArmor).coerceIn(0f, 1f) else 0f },
+                                color = ElectricCyan,
+                                trackColor = VoidBg,
+                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                            )
                         }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        LinearProgressIndicator(
-                            progress = { animatedBossProgress },
-                            color = DangerCrimson,
-                            trackColor = SlateSurface,
-                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                    }
+                    Surface(
+                        color = SlateSurface.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalAlignment = Alignment.End) {
+                            Text("${ExtraCatalog.formatCoins(profile.coins)} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                            Text("Онлайн: ${otherPlayers.size + 1}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HudMiniButton(Icons.Default.ZoomOut, "Отдалить") { onZoomChange(cameraZoom - 0.22f) }
+                        HudMiniButton(Icons.Default.ZoomIn, "Приблизить") { onZoomChange(cameraZoom + 0.22f) }
+                        HudMiniButton(Icons.Default.Map, "Вся карта") {
+                            onZoomChange(if (cameraZoom > 0.38f) 0.25f else 0.95f)
+                            showMinimap = !showMinimap
+                        }
+                        HudMiniButton(Icons.Default.Chat, "Чат") { showChat = !showChat }
+                    }
+                    Surface(color = SlateSurface.copy(alpha = 0.85f), shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            text = if (hud.isSurvival) "Волна ${hud.survivalWave} • ${hud.enemiesLeft}" else "${hud.mapName} • ${hud.explorationPct}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
-            }
-
-            // Live online event ticker
-            if (!latestEventText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    color = VoidBg.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = latestEventText,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AmberGold,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                if (hud.bossAlive && (hud.bossDist < 960f || hud.bossHp < hud.bossMaxHp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = VoidBg.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.5.dp, if (hud.bossGolden) AmberGold else EpicViolet, RoundedCornerShape(8.dp)).testTag("boss_health_card")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("БОСС: ${hud.bossName}", style = MaterialTheme.typography.labelLarge, color = if (hud.bossGolden) AmberGold else EpicViolet)
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text("Ф.${hud.bossPhase} • ${hud.bossHp}/${hud.bossMaxHp}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                            }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            LinearProgressIndicator(
+                                progress = { animatedBossProgress },
+                                color = if (hud.bossGolden) AmberGold else DangerCrimson,
+                                trackColor = SlateSurface,
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // --- DEATH / RESPAWN OVERLAY ---
+        // Chat & Ping Floating Drawer
+        if (showChat) {
+            ChatAndPingPanel(
+                events = recentEvents,
+                onSendChat = onSendChat,
+                onSendPing = onSendPing,
+                onClose = { showChat = false },
+                modifier = Modifier
+                    .align(if (isLandscape) Alignment.TopCenter else Alignment.Center)
+                    .padding(top = if (isLandscape) 64.dp else 0.dp, start = 16.dp, end = 16.dp)
+                    .width(if (isLandscape) 380.dp else 320.dp)
+            )
+        }
+
+        // Death / Respawn Overlay
         if (!hud.alive) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.65f)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SlateSurface)
-                        .border(2.dp, DangerCrimson, RoundedCornerShape(14.dp))
-                        .padding(24.dp)
+                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(SlateSurface).border(2.dp, DangerCrimson, RoundedCornerShape(14.dp)).padding(24.dp)
                 ) {
                     Text("ВЫ ПОГИБЛИ", style = MaterialTheme.typography.headlineLarge, color = DangerCrimson)
                     Spacer(modifier = Modifier.height(8.dp))
@@ -564,129 +734,111 @@ fun GameScreen(
             }
         }
 
-        // --- BOTTOM CONTROLS (Joystick + Action Buttons + Hub Navigation Strip) ---
+        // --- BOTTOM CONTROLS (Twin-Stick Aim & Move + Ergonomic Ult Arc!) ---
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .padding(horizontal = if (isLandscape) 20.dp else 12.dp, vertical = 6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Virtual Joystick
                 VirtualJoystick(
-                    onMove = { x, y ->
-                        joyX = x
-                        joyY = y
-                    },
-                    modifier = Modifier.size(134.dp).testTag("virtual_joystick")
+                    onMove = { x, y -> joyX = x; joyY = y },
+                    modifier = Modifier.size(if (isLandscape) 128.dp else 132.dp).testTag("virtual_joystick")
                 )
 
-                // Right-side Mobile Action Cluster
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Ammo & Weapon Indicator
+                // Right Twin-Stick + Action Cluster
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp)) {
+                    // Weapon + Cooldown bar pill
                     Surface(
                         color = VoidBg.copy(alpha = 0.85f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
                     ) {
-                        Text(
-                            text = if (hud.reloading) "Перезарядка..." else "${weapon.name}  ${hud.ammoInMag}/${hud.maxAmmo}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (hud.reloading) AmberGold else ElectricCyan,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Quick Medkit
-                        CircleActionButton(
-                            icon = Icons.Default.MedicalServices,
-                            label = "$medkitCount",
-                            accent = EmeraldHp,
-                            sizeDp = 52
-                        ) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onUseMedkit()
-                        }
-
-                        // Interact (Chest)
-                        val nearChest = hud.nearChest
-                        CircleActionButton(
-                            icon = Icons.Default.TouchApp,
-                            label = if (nearChest) "ОТКР" else "ЛУТ",
-                            accent = if (nearChest) AmberGold else SlateBorder,
-                            highlighted = nearChest,
-                            sizeDp = 56
-                        ) {
-                            if (engine.interactWithNearbyChest() != null) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp), horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (hud.reloading) "Перезарядка..." else "${weapon.name}  ${hud.ammoInMag}/${hud.maxAmmo}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (hud.reloading) AmberGold else ElectricCyan,
+                                fontSize = if (isLandscape) 11.sp else 12.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            LinearProgressIndicator(
+                                progress = { hud.fireReadyFraction },
+                                color = if (hud.reloading) AmberGold else ElectricCyan,
+                                trackColor = SlateSurface,
+                                modifier = Modifier.size(width = 136.dp, height = 3.dp).clip(RoundedCornerShape(2.dp))
+                            )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // Reload button
-                        CircleActionButton(
-                            icon = Icons.Default.Refresh,
-                            label = "R",
-                            accent = ElectricCyan,
-                            sizeDp = 58
-                        ) {
-                            engine.startReload(profile)
-                        }
-
-                        // Hold-to-Shoot Trigger
-                        Box(
-                            modifier = Modifier
-                                .size(84.dp)
-                                .clip(CircleShape)
-                                .background(if (firing) DangerCrimson else AmberGold)
-                                .border(3.dp, Color.White.copy(alpha = 0.85f), CircleShape)
-                                .pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
-                                        firing = true
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        do {
-                                            val ev = awaitPointerEvent()
-                                        } while (ev.changes.any { it.pressed })
-                                        firing = false
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                        // Left secondary buttons stack in landscape for comfortable thumb reach
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircleActionButton(Icons.Default.MedicalServices, "$medkitCount", EmeraldHp, sizeDp = 48) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUseMedkit()
+                                }
+                                val nearChest = hud.nearChest
+                                CircleActionButton(Icons.Default.TouchApp, if (nearChest) "ОТКР" else "ЛУТ", if (nearChest) AmberGold else SlateBorder, nearChest, sizeDp = 50) {
+                                    if (engine.interactWithNearbyChest() != null) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     }
                                 }
-                                .testTag("shoot_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.GpsFixed, contentDescription = "Огонь", tint = VoidBg, modifier = Modifier.size(38.dp))
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircleActionButton(Icons.Default.Refresh, "R", ElectricCyan, sizeDp = 52) {
+                                    engine.startReload(profile)
+                                }
+                                UltActionButton(
+                                    heroClass = heroClass,
+                                    readyFraction = hud.ultReadyFraction,
+                                    cooldownLeftSec = hud.ultCooldownSec,
+                                    sizeDp = 54
+                                ) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onTriggerUlt()
+                                }
+                            }
                         }
+
+                        // Twin-Stick Aim & Shoot pad
+                        AimFireStick(
+                            onAimAndFire = { ax, ay, isF ->
+                                aimX = ax
+                                aimY = ay
+                                if (isF && !firing) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                firing = isF
+                            },
+                            modifier = Modifier.size(if (isLandscape) 104.dp else 94.dp)
+                        )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Quick Hub Navigation Bar
-            Surface(
-                color = SlateSurface.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, SlateBorder, RoundedCornerShape(12.dp))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+            // Bottom Hub Navigation bar only in PORTRAIT (in landscape it lives cleanly on the left side dock!)
+            if (!isLandscape) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = SlateSurface.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, RoundedCornerShape(12.dp))
                 ) {
-                    HubBarItem(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
-                    HubBarItem(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
-                    HubBarItem(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
-                    HubBarItem(Icons.Default.Face, "Герой", Color.White) { onNavigate(AppScreen.CREATOR) }
-                    if (isAdmin) {
-                        HubBarItem(Icons.Default.AdminPanelSettings, "Админ", EpicViolet) { onNavigate(AppScreen.ADMIN) }
+                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        HubBarItem(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
+                        HubBarItem(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
+                        HubBarItem(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
+                        HubBarItem(Icons.Default.EmojiEvents, if (giftCount > 0) "Топ+$giftCount" else "Топ", AmberGold) { onNavigate(AppScreen.EXTRAS) }
+                        HubBarItem(Icons.Default.Face, "Герой", Color.White) { onNavigate(AppScreen.CREATOR) }
+                        if (isAdmin) {
+                            HubBarItem(Icons.Default.AdminPanelSettings, "Админ", EpicViolet) { onNavigate(AppScreen.ADMIN) }
+                        }
                     }
                 }
             }
@@ -701,31 +853,30 @@ private fun VirtualJoystick(
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     Box(
-        modifier = modifier
-            .pointerInput(Unit) {
-                val maxR = size.width * 0.36f
-                val center = Offset(size.width / 2f, size.height / 2f)
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var cur = down.position - center
-                    val d0 = hypot(cur.x, cur.y)
-                    if (d0 > maxR) cur = Offset(cur.x / d0 * maxR, cur.y / d0 * maxR)
-                    knobOffset = cur
-                    onMove(cur.x / maxR, cur.y / maxR)
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val p = ev.changes.firstOrNull { it.id == down.id }
-                        if (p == null || !p.pressed) break
-                        var delta = p.position - center
-                        val dist = hypot(delta.x, delta.y)
-                        if (dist > maxR) delta = Offset(delta.x / dist * maxR, delta.y / dist * maxR)
-                        knobOffset = delta
-                        onMove(delta.x / maxR, delta.y / maxR)
-                    }
-                    knobOffset = Offset.Zero
-                    onMove(0f, 0f)
+        modifier = modifier.pointerInput(Unit) {
+            val maxR = size.width * 0.36f
+            val center = Offset(size.width / 2f, size.height / 2f)
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var cur = down.position - center
+                val d0 = hypot(cur.x, cur.y)
+                if (d0 > maxR) cur = Offset(cur.x / d0 * maxR, cur.y / d0 * maxR)
+                knobOffset = cur
+                onMove(cur.x / maxR, cur.y / maxR)
+                while (true) {
+                    val ev = awaitPointerEvent()
+                    val p = ev.changes.firstOrNull { it.id == down.id }
+                    if (p == null || !p.pressed) break
+                    var delta = p.position - center
+                    val dist = hypot(delta.x, delta.y)
+                    if (dist > maxR) delta = Offset(delta.x / dist * maxR, delta.y / dist * maxR)
+                    knobOffset = delta
+                    onMove(delta.x / maxR, delta.y / maxR)
                 }
+                knobOffset = Offset.Zero
+                onMove(0f, 0f)
             }
+        }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height / 2f)
@@ -757,7 +908,7 @@ private fun CircleActionButton(
             .clickable { onClick() },
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = label, tint = if (highlighted) VoidBg else accent, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = if (highlighted) VoidBg else accent, modifier = Modifier.size(20.dp))
         Text(label, style = MaterialTheme.typography.labelSmall, color = if (highlighted) VoidBg else Color.White, fontSize = 8.sp)
     }
 }
@@ -772,7 +923,7 @@ private fun HudMiniButton(icon: ImageVector, desc: String, onClick: () -> Unit) 
             .background(SlateSurface.copy(alpha = 0.85f))
             .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
     ) {
-        Icon(icon, contentDescription = desc, tint = ElectricCyan, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = desc, tint = ElectricCyan, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -781,11 +932,11 @@ private fun HubBarItem(icon: ImageVector, label: String, color: Color, onClick: 
     Column(
         modifier = Modifier
             .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.height(2.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White, fontSize = 11.sp)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Color.White, fontSize = 10.sp)
     }
 }

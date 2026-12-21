@@ -1,10 +1,15 @@
 package com.example.game
 
+import com.example.data.model.BreakableWall
+import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.GameMapDef
+import com.example.data.model.HeroClass
 import com.example.data.model.PlayerProfile
 import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
+import com.example.data.model.TeleporterPair
+import com.example.data.model.TrapPad
 import com.example.data.model.WallRect
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -51,7 +56,29 @@ data class BossEntity(
     var novaRadius: Float = 0f,
     var hitFlash: Float = 0f,
     var slowTimer: Float = 0f,
+    var isGolden: Boolean = false,
     var dirtySync: Boolean = false
+)
+
+data class RuntimeBreakable(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    var hp: Int,
+    val maxHp: Int,
+    val rewardCoins: Int,
+    var broken: Boolean = false
+)
+
+data class WorldPing(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val text: String,
+    val color: Long,
+    var life: Float = 11f
 )
 
 data class Bullet(
@@ -108,7 +135,9 @@ class GameCallbacks(
     val onBossKilled: (bossName: String, coins: Int, xp: Int, x: Float, y: Float) -> Unit,
     val onChestOpened: (LootResult) -> Unit,
     val onPlayerShot: (x: Float, y: Float, angle: Float, weaponId: String) -> Unit,
-    val onMapWiped: (coins: Int, xp: Int, kills: Int, bossKilled: Boolean, bossName: String, bx: Float, by: Float) -> Unit = { _, _, _, _, _, _, _ -> }
+    val onMapWiped: (coins: Int, xp: Int, kills: Int, bossKilled: Boolean, bossName: String, bx: Float, by: Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    val onWaveCleared: (wave: Int, coins: Int, xp: Int) -> Unit = { _, _, _ -> },
+    val onBreakableCoins: (coins: Int, xp: Int) -> Unit = { _, _ -> }
 )
 
 class GameEngine(private val callbacks: GameCallbacks) {
@@ -141,6 +170,41 @@ class GameEngine(private val callbacks: GameCallbacks) {
     var godMode = false
     var frameTick = 0L
 
+    // Hero class & active Ultimate state
+    var heroClass: HeroClass = HeroClass.ASSAULT
+    var ultCooldown = 0f
+    var dashTimer = 0f
+    var dashDirX = 0f
+    var dashDirY = 0f
+    var domeTimer = 0f
+    var rageTimer = 0f
+
+    // Companion Drone & Cosmetics
+    var equippedDroneId: String = ""
+    var equippedWingsId: String = ""
+    var equippedAuraId: String = ""
+    var equippedTrailId: String = ""
+    var droneX = 240f
+    var droneY = 1300f
+    var droneAngle = 0f
+    private var droneFireCooldown = 0f
+    private var droneOrbitAngle = 0f
+    private var trailTimer = 0f
+
+    // Teleporters, Traps, Breakables, Pings, Waves
+    var teleporters: List<TeleporterPair> = emptyList()
+    var traps: List<TrapPad> = emptyList()
+    val breakables = mutableListOf<RuntimeBreakable>()
+    val worldPings = mutableListOf<WorldPing>()
+    private var teleportCooldown = 0f
+    private var trapHitCooldown = 0f
+    var worldTimeSec = 0f
+
+    // Survival wave state
+    var survivalWave = 1
+    var waveBannerTimer = 0f
+    var allyOnlineCount = 0
+
     // World entities
     val enemies = mutableListOf<GameEnemy>()
     val bullets = mutableListOf<Bullet>()
@@ -158,28 +222,69 @@ class GameEngine(private val callbacks: GameCallbacks) {
     private var bossSyncThrottle = 0f
     private var shotEventThrottle = 0f
 
+    fun isSurvivalMode(): Boolean = mapDef.id == "survival_arena"
+
+    fun isTrapActive(t: TrapPad): Boolean {
+        val cycle = ((worldTimeSec + t.phaseOffset) % t.cycleSec) / t.cycleSec
+        return cycle >= 0.62f
+    }
+
+    fun isTrapWarning(t: TrapPad): Boolean {
+        val cycle = ((worldTimeSec + t.phaseOffset) % t.cycleSec) / t.cycleSec
+        return cycle in 0.42f..0.62f
+    }
+
     fun loadMap(newMap: GameMapDef, profile: PlayerProfile) {
         mapDef = newMap
         playerX = newMap.playerSpawnX
         playerY = newMap.playerSpawnY
+        droneX = playerX - 36f
+        droneY = playerY - 36f
         applyProfileStats(profile, healToFull = true)
         enemies.clear()
         bullets.clear()
         particles.clear()
         floatingTexts.clear()
+        worldPings.clear()
+        ultCooldown = 0f
+        dashTimer = 0f
+        domeTimer = 0f
+        rageTimer = 0f
+        teleportCooldown = 0f
+        trapHitCooldown = 0f
+        survivalWave = 1
+        waveBannerTimer = if (newMap.id == "survival_arena") 2.6f else 0f
+
+        teleporters = ExtraCatalog.teleportersForMap(newMap.id)
+        traps = ExtraCatalog.trapsForMap(newMap.id)
+        breakables.clear()
+        ExtraCatalog.breakablesForMap(newMap.id).forEach { bw ->
+            breakables.add(RuntimeBreakable(bw.id, bw.x, bw.y, bw.w, bw.h, bw.maxHp, bw.maxHp, bw.rewardCoins))
+        }
+
+        // 18% chance to spawn a rare Golden Boss with massive coin reward
+        val goldenRoll = !isSurvivalMode() && Random.nextInt(100) < 18
         boss = BossEntity(
             x = newMap.bossSpawnX,
             y = newMap.bossSpawnY,
-            hp = newMap.bossMaxHp,
-            maxHp = newMap.bossMaxHp,
-            alive = true
+            hp = if (goldenRoll) (newMap.bossMaxHp * 1.25f).toInt() else newMap.bossMaxHp,
+            maxHp = if (goldenRoll) (newMap.bossMaxHp * 1.25f).toInt() else newMap.bossMaxHp,
+            alive = !isSurvivalMode(),
+            isGolden = goldenRoll
         )
-        // Default chests before server sync arrives
         chests.clear()
         newMap.chestSpawns.forEach { sp ->
             chests.add(RoomChest(docId = sp.id, mapId = newMap.id, x = sp.x.toDouble(), y = sp.y.toDouble(), tier = sp.tier, opened = false))
         }
-        spawnWaveEnemies(12 + newMap.difficulty * 3)
+        if (isSurvivalMode()) {
+            spawnWaveEnemies(6)
+            floatingTexts.add(FloatingText(playerX, playerY - 48f, "ВОЛНА 1!", 0xFFFFB800L, 1.8f))
+        } else {
+            spawnWaveEnemies(12 + newMap.difficulty * 3)
+            if (goldenRoll) {
+                floatingTexts.add(FloatingText(playerX, playerY - 52f, "РЕДКИЙ ЗОЛОТОЙ БОСС (×5)!", 0xFFFFB800L, 2.2f))
+            }
+        }
         markExplored(playerX, playerY)
     }
 
@@ -193,6 +298,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
             maxAmmo = weapon.magSize
             ammoInMag = weapon.magSize
             reloadTimer = 0f
+            fireCooldown = 0f
         } else {
             maxAmmo = weapon.magSize
             ammoInMag = ammoInMag.coerceAtMost(maxAmmo)
@@ -208,6 +314,67 @@ class GameEngine(private val callbacks: GameCallbacks) {
             hp = hp.coerceAtMost(maxHp)
         }
         armor = armor.coerceAtMost(maxArmor)
+    }
+
+    fun triggerUlt(profile: PlayerProfile): Boolean {
+        if (!alive || ultCooldown > 0f) return false
+        ultCooldown = heroClass.cooldownSec
+        when (heroClass) {
+            HeroClass.ASSAULT -> {
+                val radius = 260f
+                val dmg = (140 * profile.damageMultiplier).toInt().coerceAtLeast(100)
+                spawnBurst(playerX, playerY, heroClass.color, 34)
+                screenShake = max(screenShake, 12f)
+                floatingTexts.add(FloatingText(playerX, playerY - 40f, "УДАРНАЯ ВОЛНА!", heroClass.color, 1.1f))
+                enemies.forEach { e ->
+                    val d = hypot(e.x - playerX, e.y - playerY)
+                    if (d < radius) {
+                        e.hp = (e.hp - dmg).coerceAtLeast(0)
+                        e.hitFlash = 0.2f
+                        e.aggroed = true
+                        val ang = atan2(e.y - playerY, e.x - playerX)
+                        val pushed = resolveCircleWalls(e.x + cos(ang) * 70f, e.y + sin(ang) * 70f, e.radius)
+                        e.x = pushed.first; e.y = pushed.second
+                        floatingTexts.add(FloatingText(e.x, e.y - e.radius, "-$dmg", heroClass.color))
+                    }
+                }
+                if (boss.alive && hypot(boss.x - playerX, boss.y - playerY) < radius + 36f) {
+                    val bdmg = (dmg * 1.4f).toInt()
+                    boss.hp = (boss.hp - bdmg).coerceAtLeast(0)
+                    boss.hitFlash = 0.18f
+                    boss.dirtySync = true
+                    floatingTexts.add(FloatingText(boss.x, boss.y - 44f, "-$bdmg", heroClass.color))
+                    if (boss.hp <= 0) handleBossDefeated()
+                }
+            }
+            HeroClass.PHANTOM -> {
+                dashTimer = 0.24f
+                dashDirX = cos(aimAngle)
+                dashDirY = sin(aimAngle)
+                spawnBurst(playerX, playerY, heroClass.color, 18)
+                floatingTexts.add(FloatingText(playerX, playerY - 36f, "РЫВОК!", heroClass.color, 0.9f))
+            }
+            HeroClass.ENGINEER -> {
+                domeTimer = 4.5f
+                armor = (armor + 70).coerceAtMost(maxArmor)
+                spawnBurst(playerX, playerY, heroClass.color, 22)
+                floatingTexts.add(FloatingText(playerX, playerY - 40f, "ЩИТ-КУПОЛ!", heroClass.color, 1.1f))
+            }
+            HeroClass.BLITZ -> {
+                rageTimer = 4.5f
+                ammoInMag = maxAmmo
+                reloadTimer = 0f
+                spawnBurst(playerX, playerY, heroClass.color, 24)
+                floatingTexts.add(FloatingText(playerX, playerY - 40f, "ЯРОСТЬ ОГНЯ!", heroClass.color, 1.1f))
+            }
+        }
+        return true
+    }
+
+    fun addOrRefreshWorldPing(id: String, x: Float, y: Float, text: String, color: Long) {
+        if (worldPings.any { it.id == id }) return
+        worldPings.add(WorldPing(id, x, y, text, color, 11f))
+        if (worldPings.size > 6) worldPings.removeAt(0)
     }
 
     fun applyRemoteChests(remote: List<RoomChest>) {
@@ -361,21 +528,36 @@ class GameEngine(private val callbacks: GameCallbacks) {
             EnemyKind.MINION -> 14 + mapDef.difficulty * 4
             EnemyKind.RUSHER -> 20 + mapDef.difficulty * 6
         }
-        return (base * mapDef.coinMultiplier).toInt().coerceIn(10, 900)
+        val droneMult = 1f + (ExtraCatalog.droneById(equippedDroneId)?.coinBonusPct ?: 0) / 100f
+        return (base * mapDef.coinMultiplier * droneMult).toInt().coerceIn(10, 1200)
     }
 
     private fun bossCoinReward(): Int {
         val base = 240 + mapDef.difficulty * 95
-        return (base * mapDef.coinMultiplier).toInt().coerceIn(200, 4800)
+        val goldenMult = if (boss.isGolden) 3.5f else 1f
+        val coopMult = if (allyOnlineCount > 0) 1.25f else 1f
+        return (base * mapDef.coinMultiplier * goldenMult * coopMult).toInt().coerceIn(200, 4900)
+    }
+
+    private fun handleBossDefeated() {
+        boss.alive = false
+        sessionKills += 3
+        screenShake = 14f
+        spawnBurst(boss.x, boss.y, if (boss.isGolden) 0xFFFFB800L else 0xFFFF6D00L, 42)
+        val rewardCoins = bossCoinReward()
+        val label = if (boss.isGolden) "ЗОЛОТОЙ БОСС! +${rewardCoins}🪙" else "БОСС ПОВЕРЖЕН! +${rewardCoins}🪙"
+        floatingTexts.add(FloatingText(boss.x, boss.y - 52f, label, 0xFFFFB800L, 2.0f))
+        callbacks.onBossKilled(if (boss.isGolden) "Золотой ${mapDef.bossName}" else mapDef.bossName, rewardCoins, 180 + mapDef.difficulty * 60, boss.x, boss.y)
     }
 
     private fun rollChestLoot(chest: RoomChest): LootResult {
         val mult = mapDef.coinMultiplier
+        val droneMult = 1f + (ExtraCatalog.droneById(equippedDroneId)?.coinBonusPct ?: 0) / 100f
         val coinBase = (when (chest.tier) {
             "GOLD" -> Random.nextInt(140, 260)
             "SILVER" -> Random.nextInt(70, 145)
             else -> Random.nextInt(35, 85)
-        } * mult).toInt().coerceIn(30, 2500)
+        } * mult * droneMult).toInt().coerceIn(30, 3000)
         val xp = when (chest.tier) {
             "GOLD" -> 90 + mapDef.difficulty * 25
             "SILVER" -> 50 + mapDef.difficulty * 15
@@ -408,15 +590,27 @@ class GameEngine(private val callbacks: GameCallbacks) {
         joyX: Float,
         joyY: Float,
         isFiring: Boolean,
-        profile: PlayerProfile
+        profile: PlayerProfile,
+        aimJoyX: Float = 0f,
+        aimJoyY: Float = 0f
     ): Boolean {
         val dt = dtRaw.coerceIn(0f, 0.05f)
         frameTick++
+        worldTimeSec += dt
         if (screenShake > 0f) screenShake = max(0f, screenShake - dt * 28f)
         if (muzzleFlash > 0f) muzzleFlash = max(0f, muzzleFlash - dt)
         if (hitFlash > 0f) hitFlash = max(0f, hitFlash - dt)
         if (bossSyncThrottle > 0f) bossSyncThrottle = max(0f, bossSyncThrottle - dt)
         if (shotEventThrottle > 0f) shotEventThrottle = max(0f, shotEventThrottle - dt)
+        if (ultCooldown > 0f) ultCooldown = max(0f, ultCooldown - dt)
+        if (domeTimer > 0f) domeTimer = max(0f, domeTimer - dt)
+        if (rageTimer > 0f) rageTimer = max(0f, rageTimer - dt)
+        if (teleportCooldown > 0f) teleportCooldown = max(0f, teleportCooldown - dt)
+        if (trapHitCooldown > 0f) trapHitCooldown = max(0f, trapHitCooldown - dt)
+        if (waveBannerTimer > 0f) waveBannerTimer = max(0f, waveBannerTimer - dt)
+
+        worldPings.forEach { it.life -= dt }
+        worldPings.removeAll { it.life <= 0f }
 
         // Update particles & floating texts even when dead
         particles.forEach { p ->
@@ -440,30 +634,134 @@ class GameEngine(private val callbacks: GameCallbacks) {
             return false
         }
 
-        // Armor passive regen out of combat
+        // Armor passive regen out of combat (faster with Omega drone)
+        val drone = ExtraCatalog.droneById(equippedDroneId)
+        val regenPeriod = if (drone?.shieldRegenBoost == true) 7L else 12L
         if (shieldRegenDelay > 0f) {
             shieldRegenDelay -= dt
-        } else if (armor < maxArmor && frameTick % 12L == 0L) {
+        } else if (armor < maxArmor && frameTick % regenPeriod == 0L) {
             armor = (armor + 1).coerceAtMost(maxArmor)
         }
 
-        // Player movement
-        val mag = hypot(joyX, joyY)
-        isMoving = mag > 0.08f
-        if (isMoving) {
-            val speed = profile.moveSpeed
-            val nx = joyX / max(1f, mag)
-            val ny = joyY / max(1f, mag)
-            moveWithCollision(nx * speed * dt, ny * speed * dt, 18f)
-            walkCycle += dt * 11f
-            if (!isFiring) {
-                aimAngle = atan2(ny, nx)
-            }
+        // Manual twin-stick aim override when right stick dragged
+        val aimMag = hypot(aimJoyX, aimJoyY)
+        val hasManualAim = aimMag > 0.22f
+        if (hasManualAim) {
+            aimAngle = atan2(aimJoyY, aimJoyX)
+        }
+
+        // Dash movement or standard joystick movement
+        if (dashTimer > 0f) {
+            dashTimer -= dt
+            moveWithCollision(dashDirX * 780f * dt, dashDirY * 780f * dt, 18f)
+            particles.add(Particle(playerX, playerY, (Random.nextFloat() - 0.5f) * 40f, (Random.nextFloat() - 0.5f) * 40f, HeroClass.PHANTOM.color, 9f, 0.24f, 0.24f))
+            isMoving = true
             markExplored(playerX, playerY)
+        } else {
+            val mag = hypot(joyX, joyY)
+            isMoving = mag > 0.08f
+            if (isMoving) {
+                val speed = profile.moveSpeed
+                val nx = joyX / max(1f, mag)
+                val ny = joyY / max(1f, mag)
+                moveWithCollision(nx * speed * dt, ny * speed * dt, 18f)
+                walkCycle += dt * 11f
+                if (!isFiring && !hasManualAim) {
+                    aimAngle = atan2(ny, nx)
+                }
+                markExplored(playerX, playerY)
+                // Equipped cosmetic step trail
+                if (equippedTrailId.isNotBlank()) {
+                    trailTimer -= dt
+                    if (trailTimer <= 0f) {
+                        trailTimer = 0.08f
+                        val c = ExtraCatalog.cosmeticById(equippedTrailId)
+                        if (c != null) {
+                            val col = if (Random.nextBoolean()) c.colorHex else c.secondaryHex
+                            particles.add(Particle(playerX + (Random.nextFloat() - 0.5f) * 14f, playerY + 10f, 0f, 0f, col, 7f, 0.38f, 0.38f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Teleporter pads
+        if (teleportCooldown <= 0f) {
+            for (tp in teleporters) {
+                if (hypot(playerX - tp.ax, playerY - tp.ay) < 34f) {
+                    spawnBurst(playerX, playerY, tp.color, 18)
+                    playerX = tp.bx; playerY = tp.by
+                    teleportCooldown = 2.0f
+                    spawnBurst(playerX, playerY, tp.color, 20)
+                    floatingTexts.add(FloatingText(playerX, playerY - 36f, "ТЕЛЕПОРТ!", tp.color))
+                    markExplored(playerX, playerY)
+                    break
+                } else if (hypot(playerX - tp.bx, playerY - tp.by) < 34f) {
+                    spawnBurst(playerX, playerY, tp.color, 18)
+                    playerX = tp.ax; playerY = tp.ay
+                    teleportCooldown = 2.0f
+                    spawnBurst(playerX, playerY, tp.color, 20)
+                    floatingTexts.add(FloatingText(playerX, playerY - 36f, "ТЕЛЕПОРТ!", tp.color))
+                    markExplored(playerX, playerY)
+                    break
+                }
+            }
+        }
+
+        // Active floor traps (damage player and enemies)
+        if (trapHitCooldown <= 0f) {
+            traps.forEach { t ->
+                if (isTrapActive(t)) {
+                    if (playerX > t.x && playerX < t.x + t.w && playerY > t.y && playerY < t.y + t.h) {
+                        applyDamageToPlayer(t.damage, profile)
+                        trapHitCooldown = 0.65f
+                    }
+                }
+            }
+        }
+
+        // Companion drone orbit & auto-fire
+        if (drone != null) {
+            droneOrbitAngle += dt * 2.4f
+            val targetX = playerX + cos(droneOrbitAngle) * 44f
+            val targetY = playerY + sin(droneOrbitAngle) * 44f
+            droneX += (targetX - droneX) * min(1f, dt * 8f)
+            droneY += (targetY - droneY) * min(1f, dt * 8f)
+            droneFireCooldown -= dt
+            if (droneFireCooldown <= 0f) {
+                var targetAngle: Float? = null
+                var bestD = 380f
+                enemies.forEach { e ->
+                    val d = hypot(e.x - droneX, e.y - droneY)
+                    if (d < bestD) { bestD = d; targetAngle = atan2(e.y - droneY, e.x - droneX) }
+                }
+                if (boss.alive) {
+                    val bd = hypot(boss.x - droneX, boss.y - droneY)
+                    if (bd < bestD) targetAngle = atan2(boss.y - droneY, boss.x - droneX)
+                }
+                if (targetAngle != null) {
+                    val ta = targetAngle!!
+                    droneAngle = ta
+                    droneFireCooldown = drone.fireCooldownSec
+                    bullets.add(
+                        Bullet(
+                            x = droneX + cos(ta) * 10f,
+                            y = droneY + sin(ta) * 10f,
+                            vx = cos(ta) * 760f,
+                            vy = sin(ta) * 760f,
+                            damage = (drone.damage * profile.damageMultiplier).toInt(),
+                            color = drone.colorHex,
+                            fromPlayer = true,
+                            radius = 4f,
+                            life = 0.9f
+                        )
+                    )
+                }
+            }
         }
 
         // Find nearby chest for Interact button
-        nearbyChestId = chests.firstOrNull { !it.opened && hypot(it.x.toFloat() - playerX, it.y.toFloat() - playerY) < 76f }?.docId
+        nearbyChestId = chests.firstOrNull { !it.opened && hypot(it.x.toFloat() - playerX, it.y.toFloat() - playerY) < 80f }?.docId
 
         // Reload timer
         val weapon = GameCatalog.weaponById(profile.equippedWeaponId)
@@ -475,14 +773,15 @@ class GameEngine(private val callbacks: GameCallbacks) {
         }
         if (fireCooldown > 0f) fireCooldown -= dt
 
-        // Shooting with smart auto-aim toward closest enemy or boss in range
-        if (isFiring && reloadTimer <= 0f && fireCooldown <= 0f) {
-            if (ammoInMag <= 0) {
+        // Shooting with optional manual twin-stick aim OR smart auto-aim
+        val effectiveFiring = isFiring || hasManualAim
+        if (effectiveFiring && reloadTimer <= 0f && fireCooldown <= 0f) {
+            if (ammoInMag <= 0 && rageTimer <= 0f) {
                 reloadTimer = weapon.reloadSec
             } else if (weapon.mapWipe) {
                 wipeAllOnMap()
-                ammoInMag--
-                fireCooldown = weapon.fireCooldownSec
+                if (rageTimer <= 0f) ammoInMag--
+                fireCooldown = if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
                 muzzleFlash = 0.2f
                 if (ammoInMag == 0) reloadTimer = weapon.reloadSec
                 if (shotEventThrottle <= 0f) {
@@ -490,7 +789,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     callbacks.onPlayerShot(playerX, playerY, aimAngle, weapon.id)
                 }
             } else {
-                val targetAngle = findAutoAimAngle(aimAngle)
+                val targetAngle = if (hasManualAim) aimAngle else findAutoAimAngle(aimAngle)
                 aimAngle = targetAngle
                 val dmg = (weapon.damage * profile.damageMultiplier).toInt().coerceAtLeast(1)
                 val halfSpread = weapon.spreadDeg * (PI.toFloat() / 180f)
@@ -518,11 +817,11 @@ class GameEngine(private val callbacks: GameCallbacks) {
                         )
                     )
                 }
-                ammoInMag--
-                fireCooldown = weapon.fireCooldownSec
+                if (rageTimer <= 0f) ammoInMag--
+                fireCooldown = if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
                 muzzleFlash = if (weapon.oneShot) 0.14f else 0.09f
                 screenShake = max(screenShake, if (weapon.oneShot) 7.5f else if (weapon.pellets > 1) 4.5f else 2.2f)
-                if (ammoInMag == 0) reloadTimer = weapon.reloadSec
+                if (ammoInMag == 0 && rageTimer <= 0f) reloadTimer = weapon.reloadSec
                 if (shotEventThrottle <= 0f) {
                     shotEventThrottle = 0.45f
                     callbacks.onPlayerShot(playerX, playerY, targetAngle, weapon.id)
@@ -539,11 +838,29 @@ class GameEngine(private val callbacks: GameCallbacks) {
         // Update bullets & collisions
         updateBullets(dt, profile)
 
-        // Keep enemies populated across the larger map
-        enemyRespawnTimer -= dt
-        if (enemyRespawnTimer <= 0f && enemies.size < 11 + mapDef.difficulty * 3) {
-            spawnWaveEnemies(3)
-            enemyRespawnTimer = 6.0f
+        // Survival wave progression vs normal map enemy respawn
+        if (isSurvivalMode()) {
+            if (enemies.isEmpty() && !boss.alive) {
+                val clearedWave = survivalWave
+                val bonusCoins = (120 + clearedWave * 55).coerceAtMost(1600)
+                val bonusXp = 90 + clearedWave * 30
+                callbacks.onWaveCleared(clearedWave, bonusCoins, bonusXp)
+                survivalWave++
+                waveBannerTimer = 2.6f
+                spawnWaveEnemies(5 + survivalWave * 2)
+                floatingTexts.add(FloatingText(playerX, playerY - 50f, "ВОЛНА $survivalWave!", 0xFFFFB800L, 1.8f))
+                if (survivalWave % 3 == 0) {
+                    val hpW = (2400 + survivalWave * 550).coerceAtMost(16000)
+                    boss = BossEntity(mapDef.bossSpawnX, mapDef.bossSpawnY, hpW, hpW, alive = true, isGolden = survivalWave % 6 == 0)
+                    floatingTexts.add(FloatingText(playerX, playerY - 76f, "МИНИ-БОСС ВОЛНЫ $survivalWave!", 0xFFFF1744L, 2.0f))
+                }
+            }
+        } else {
+            enemyRespawnTimer -= dt
+            if (enemyRespawnTimer <= 0f && enemies.size < 11 + mapDef.difficulty * 3) {
+                spawnWaveEnemies(3)
+                enemyRespawnTimer = 6.0f
+            }
         }
 
         val shouldSyncBoss = boss.dirtySync && bossSyncThrottle <= 0f
@@ -658,22 +975,23 @@ class GameEngine(private val callbacks: GameCallbacks) {
         val dist = hypot(playerX - boss.x, playerY - boss.y)
         if (dist > 740f) return
 
-        val slowMult = if (boss.slowTimer > 0f) 0.55f else 1f
+        val slowMult = (if (boss.slowTimer > 0f) 0.55f else 1f) * (if (boss.isGolden) 1.15f else 1f)
         val angleToPlayer = atan2(playerY - boss.y, playerX - boss.x)
 
         if (boss.ability == "CHARGE" && boss.telegraphTimer <= 0f) {
-            val next = resolveCircleWalls(boss.x + boss.chargeDirX * 360f * slowMult * dt, boss.y + boss.chargeDirY * 360f * slowMult * dt, 38f)
+            val chargeSpd = (360f + boss.phase * 45f) * slowMult
+            val next = resolveCircleWalls(boss.x + boss.chargeDirX * chargeSpd * dt, boss.y + boss.chargeDirY * chargeSpd * dt, 38f)
             boss.x = next.first
             boss.y = next.second
             if (dist < 54f) {
                 applyDamageToPlayer(24 + mapDef.difficulty * 5, profile)
                 boss.ability = "IDLE"
-                boss.abilityTimer = 1.8f
+                boss.abilityTimer = 1.6f
             }
             boss.abilityTimer -= dt
             if (boss.abilityTimer <= 0f) {
                 boss.ability = "IDLE"
-                boss.abilityTimer = 2.0f
+                boss.abilityTimer = 1.8f
             }
             return
         }
@@ -688,26 +1006,33 @@ class GameEngine(private val callbacks: GameCallbacks) {
                         boss.abilityTimer = 0.72f
                     }
                     "BARRAGE" -> {
-                        val shots = 8 + boss.phase * 4
+                        val shots = 8 + boss.phase * 5
+                        val baseColor = if (boss.isGolden) 0xFFFFB800L else if (boss.phase >= 3) 0xFFFF1744L else 0xFFA855F7L
                         repeat(shots) { i ->
                             val a = angleToPlayer + (i.toFloat() / shots) * (2f * PI.toFloat())
-                            bullets.add(Bullet(boss.x, boss.y, cos(a) * 290f, sin(a) * 290f, 16 + mapDef.difficulty * 4, 0xFFA855F7L, false, radius = 7f))
+                            bullets.add(Bullet(boss.x, boss.y, cos(a) * (280f + boss.phase * 22f), sin(a) * (280f + boss.phase * 22f), 16 + mapDef.difficulty * 4, baseColor, false, radius = 7f))
+                        }
+                        if (boss.phase >= 2) {
+                            repeat(6) { i ->
+                                val a = angleToPlayer + (i.toFloat() / 6f) * (2f * PI.toFloat()) + 0.25f
+                                bullets.add(Bullet(boss.x, boss.y, cos(a) * 210f, sin(a) * 210f, 14 + mapDef.difficulty * 3, 0xFFFF6D00L, false, radius = 6f))
+                            }
                         }
                         boss.ability = "IDLE"
-                        boss.abilityTimer = 2.2f
+                        boss.abilityTimer = (2.3f - boss.phase * 0.25f).coerceAtLeast(1.3f)
                     }
                     "NOVA" -> {
                         boss.novaRadius = 18f
                         screenShake = max(screenShake, 9f)
                         if (dist < 220f) applyDamageToPlayer(28 + mapDef.difficulty * 6, profile)
-                        spawnBurst(boss.x, boss.y, 0xFFFF6D00L, 26)
+                        spawnBurst(boss.x, boss.y, if (boss.isGolden) 0xFFFFB800L else 0xFFFF6D00L, 28)
                         boss.ability = "IDLE"
-                        boss.abilityTimer = 2.4f
+                        boss.abilityTimer = 2.2f
                     }
                     "SUMMON" -> {
-                        if (enemies.size < 12) spawnMinionsNear(boss.x, boss.y, 2 + boss.phase)
+                        if (enemies.size < 14) spawnMinionsNear(boss.x, boss.y, 2 + boss.phase)
                         boss.ability = "IDLE"
-                        boss.abilityTimer = 2.6f
+                        boss.abilityTimer = 2.4f
                     }
                 }
                 boss.dirtySync = true
@@ -716,7 +1041,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
         }
 
         // Slow menacing approach
-        val moveSpd = (72f + boss.phase * 14f) * slowMult
+        val moveSpd = (72f + boss.phase * 16f) * slowMult
         if (dist > 140f) {
             val next = resolveCircleWalls(boss.x + cos(angleToPlayer) * moveSpd * dt, boss.y + sin(angleToPlayer) * moveSpd * dt, 38f)
             boss.x = next.first
@@ -725,9 +1050,13 @@ class GameEngine(private val callbacks: GameCallbacks) {
 
         boss.abilityTimer -= dt
         if (boss.abilityTimer <= 0f) {
-            val options = listOf("CHARGE", "BARRAGE", "NOVA", "SUMMON")
+            val options = when (boss.phase) {
+                3 -> listOf("CHARGE", "BARRAGE", "BARRAGE", "NOVA", "SUMMON")
+                2 -> listOf("CHARGE", "BARRAGE", "NOVA", "SUMMON")
+                else -> listOf("CHARGE", "BARRAGE", "SUMMON")
+            }
             boss.ability = options.random()
-            boss.telegraphTimer = 0.75f
+            boss.telegraphTimer = (0.80f - boss.phase * 0.08f).coerceAtLeast(0.55f)
             boss.dirtySync = true
         }
     }
@@ -769,6 +1098,23 @@ class GameEngine(private val callbacks: GameCallbacks) {
                         }
                     }
                 }
+                // Breakable secret walls / barrels
+                if (!remove) {
+                    for (bw in breakables) {
+                        if (!bw.broken && nx + b.radius > bw.x && nx - b.radius < bw.x + bw.w && ny + b.radius > bw.y && ny - b.radius < bw.y + bw.h) {
+                            bw.hp = (bw.hp - if (b.oneShot) bw.maxHp else b.damage).coerceAtLeast(0)
+                            spawnBurst(nx, ny, 0xFFFFB800L, 6)
+                            if (bw.hp <= 0) {
+                                bw.broken = true
+                                spawnBurst(bw.x + bw.w / 2f, bw.y + bw.h / 2f, 0xFFD97706L, 20)
+                                floatingTexts.add(FloatingText(bw.x + bw.w / 2f, bw.y, "+${bw.rewardCoins}🪙 СЕКРЕТ!", 0xFFFFB800L, 1.3f))
+                                callbacks.onBreakableCoins(bw.rewardCoins, 25)
+                            }
+                            if (!b.piercing) remove = true
+                            break
+                        }
+                    }
+                }
                 if (!remove && boss.alive && -999 !in b.hitIds && hypot(nx - boss.x, ny - boss.y) < 40f + b.radius) {
                     val dealt = if (b.oneShot) boss.hp.coerceAtLeast(1) else b.damage
                     boss.hp = (boss.hp - dealt).coerceAtLeast(0)
@@ -786,18 +1132,17 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     )
                     spawnBurst(nx, ny, if (b.oneShot) 0xFFFF1744L else 0xFFFFB800L, if (b.oneShot) 18 else 6)
                     if (boss.hp <= 0) {
-                        boss.alive = false
-                        sessionKills += 3
-                        screenShake = 14f
-                        spawnBurst(boss.x, boss.y, 0xFFFF6D00L, 38)
-                        val rewardCoins = bossCoinReward()
-                        floatingTexts.add(FloatingText(boss.x, boss.y - 52f, "БОСС ПОВЕРЖЕН! +${rewardCoins}🪙", 0xFFFFB800L, 1.8f))
-                        callbacks.onBossKilled(mapDef.bossName, rewardCoins, 180 + mapDef.difficulty * 60, boss.x, boss.y)
+                        handleBossDefeated()
                     }
                     if (!b.piercing) remove = true
                 }
             } else {
-                if (hypot(nx - playerX, ny - playerY) < 18f + b.radius) {
+                // Engineer dome shield blocks incoming enemy bullets!
+                val dToPlayer = hypot(nx - playerX, ny - playerY)
+                if (domeTimer > 0f && dToPlayer < 68f) {
+                    spawnBurst(nx, ny, 0xFF22C55EL, 4)
+                    remove = true
+                } else if (dToPlayer < 18f + b.radius) {
                     applyDamageToPlayer(b.damage, profile)
                     spawnBurst(nx, ny, 0xFFFF3B5CL, 6)
                     remove = true
@@ -812,9 +1157,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     private fun applyDamageToPlayer(rawDamage: Int, profile: PlayerProfile) {
-        if (!alive || godMode) return
+        if (!alive || godMode || dashTimer > 0f) return
+        val dmgMult = if (domeTimer > 0f) 0.3f else 1f
         val reduction = (profile.defenseRating / (profile.defenseRating + 60f)).coerceIn(0f, 0.72f)
-        val reduced = (rawDamage * (1f - reduction)).toInt().coerceAtLeast(2)
+        val reduced = (rawDamage * dmgMult * (1f - reduction)).toInt().coerceAtLeast(1)
         val armorAbsorb = if (armor > 0) min(armor, (reduced * 0.65f).toInt().coerceAtLeast(1)) else 0
         armor -= armorAbsorb
         val hpLoss = reduced - armorAbsorb
@@ -901,6 +1247,20 @@ class GameEngine(private val callbacks: GameCallbacks) {
         for (w in mapDef.walls) {
             val closestX = rx.coerceIn(w.x, w.x + w.w)
             val closestY = ry.coerceIn(w.y, w.y + w.h)
+            val dx = rx - closestX
+            val dy = ry - closestY
+            val distSq = dx * dx + dy * dy
+            if (distSq < radius * radius) {
+                val dist = max(0.001f, hypot(dx, dy))
+                val push = radius - dist
+                rx += (dx / dist) * push
+                ry += (dy / dist) * push
+            }
+        }
+        for (bw in breakables) {
+            if (bw.broken) continue
+            val closestX = rx.coerceIn(bw.x, bw.x + bw.w)
+            val closestY = ry.coerceIn(bw.y, bw.y + bw.h)
             val dx = rx - closestX
             val dy = ry - closestY
             val distSq = dx * dx + dy * dy

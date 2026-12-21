@@ -1,12 +1,22 @@
 package com.example.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.LocalExtrasState
+import com.example.data.local.PlayerExtrasStore
 import com.example.data.model.AdminAuditLog
+import com.example.data.model.CosmeticSlot
+import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
+import com.example.data.model.HeroClass
 import com.example.data.model.InventoryItem
+import com.example.data.model.LeaderboardEntry
+import com.example.data.model.PlayerGift
 import com.example.data.model.PlayerPrivateInfo
 import com.example.data.model.PlayerProfile
+import com.example.data.model.QuestDef
+import com.example.data.model.QuestMetric
 import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
@@ -32,6 +42,7 @@ enum class AppScreen {
     MAPS,
     INVENTORY,
     SHOP,
+    EXTRAS,
     ADMIN
 }
 
@@ -45,8 +56,12 @@ data class AdminPlayerDetails(
 class GameViewModel(
     private val repository: GameRepository,
     val currentUserId: String,
-    private val userDisplayName: String
+    private val userDisplayName: String,
+    appContext: Context
 ) : ViewModel() {
+
+    private val extrasStore = PlayerExtrasStore(appContext, currentUserId)
+    val extrasState: StateFlow<LocalExtrasState> = extrasStore.state
 
     private val _currentScreen = MutableStateFlow(AppScreen.PLAY)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
@@ -133,9 +148,18 @@ class GameViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val leaderboardState: StateFlow<List<LeaderboardEntry>> = repository.observeLeaderboard()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val incomingGiftsState: StateFlow<List<PlayerGift>> = repository.observeIncomingGifts(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val gameEngine: GameEngine = GameEngine(
         GameCallbacks(
             onEnemyKilled = { coins, xp, _, _ ->
+                extrasStore.recordKill(1)
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp, killsDelta = 1)
@@ -143,10 +167,12 @@ class GameViewModel(
                 }
             },
             onBossKilled = { bossName, coins, xp, x, y ->
+                extrasStore.recordBossKill()
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.grantGameplayReward(p, coins, xp, bossKillsDelta = 1)
                     repository.syncBossState(_selectedMapId.value, x, y, 0, 3, "IDLE", false)
+                    repository.syncLeaderboard(p.copy(bossKills = p.bossKills + 1), extrasState.value.bestWave)
                     repository.postRoomEvent(
                         _selectedMapId.value, p.nickname, "BOSS_KILL", x, y, 0f,
                         p.equippedWeaponId, "${p.nickname} поверг босса «$bossName»! +${coins}🪙"
@@ -155,6 +181,7 @@ class GameViewModel(
                 }
             },
             onChestOpened = { loot ->
+                extrasStore.recordChest()
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.openRoomChest(_selectedMapId.value, loot.chestId)
@@ -203,6 +230,22 @@ class GameViewModel(
                     }
                     showMessage("КАРТА ЗАЧИЩЕНА: $kills целей • +${coins}🪙")
                 }
+            },
+            onWaveCleared = { wave, coins, xp ->
+                extrasStore.recordWaveCleared(wave)
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.grantGameplayReward(p, coins, xp)
+                    repository.syncLeaderboard(p, maxOf(extrasState.value.bestWave, wave))
+                    showMessage("ВОЛНА $wave ПРОЙДЕНА! +${coins}🪙")
+                }
+            },
+            onBreakableCoins = { coins, xp ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.grantGameplayReward(p, coins, xp)
+                    showMessage("СЕКРЕТНЫЙ ТАЙНИК! +${coins}🪙")
+                }
             }
         )
     )
@@ -211,6 +254,15 @@ class GameViewModel(
     private var bossSyncJob: Job? = null
 
     init {
+        viewModelScope.launch {
+            extrasStore.state.collect { ex ->
+                gameEngine.heroClass = HeroClass.byId(ex.heroClassId)
+                gameEngine.equippedDroneId = ex.equippedDroneId
+                gameEngine.equippedWingsId = ex.equippedWingsId
+                gameEngine.equippedAuraId = ex.equippedAuraId
+                gameEngine.equippedTrailId = ex.equippedTrailId
+            }
+        }
         viewModelScope.launch {
             val defaultNick = userDisplayName.ifBlank { "Боец" }.take(18)
             val initRes = repository.ensurePlayerExists(defaultNick)
@@ -222,6 +274,7 @@ class GameViewModel(
             repository.ensureRoomInitialized(_selectedMapId.value)
             val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
             gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), initialProfile)
+            repository.syncLeaderboard(initialProfile, extrasState.value.bestWave)
             _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.PLAY
             _isInitializing.value = false
         }
@@ -384,6 +437,7 @@ class GameViewModel(
     fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
         val p = profileState.value ?: return
         val mapId = _selectedMapId.value
+        gameEngine.allyOnlineCount = roomPlayersState.value.count { it.userId != currentUserId }
         if (presenceJob?.isActive != true) {
             presenceJob = viewModelScope.launch {
                 repository.syncPlayerPresence(
@@ -403,7 +457,7 @@ class GameViewModel(
                 updateExplorationProgress()
             }
         }
-        if (syncBoss && bossSyncJob?.isActive != true) {
+        if (syncBoss && bossSyncJob?.isActive != true && !gameEngine.isSurvivalMode()) {
             val bx = gameEngine.boss.x
             val by = gameEngine.boss.y
             val bhp = gameEngine.boss.hp
@@ -421,6 +475,153 @@ class GameViewModel(
                     alive = balive
                 )
             }
+        }
+    }
+
+    // --- NEW FEATURES: ULT, DRONES, COSMETICS, QUESTS, CHAT, PINGS, GIFTS ---
+    fun triggerHeroUlt() {
+        val p = profileState.value ?: return
+        gameEngine.triggerUlt(p)
+    }
+
+    fun selectHeroClass(heroClass: HeroClass) {
+        extrasStore.setHeroClass(heroClass.id)
+        gameEngine.ultCooldown = 0f
+        showMessage("Класс: ${heroClass.title} (${heroClass.ultName})")
+    }
+
+    fun buyDrone(droneId: String) {
+        val p = profileState.value ?: return
+        val d = ExtraCatalog.droneById(droneId) ?: return
+        viewModelScope.launch {
+            val res = repository.buyShopItem(p, d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price)
+            if (res.isSuccess) {
+                extrasStore.setDrone(d.id)
+                showMessage("Куплен и активирован: ${d.name}")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки дрона")
+            }
+        }
+    }
+
+    fun equipDrone(droneId: String) {
+        extrasStore.setDrone(droneId)
+        val name = ExtraCatalog.droneById(droneId)?.name ?: "Снят"
+        showMessage("Дрон: $name")
+    }
+
+    fun buyCosmetic(cosmeticId: String) {
+        val p = profileState.value ?: return
+        val c = ExtraCatalog.cosmeticById(cosmeticId) ?: return
+        viewModelScope.launch {
+            val res = repository.buyShopItem(p, c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price)
+            if (res.isSuccess) {
+                equipCosmetic(c.id)
+                showMessage("Куплено: ${c.name}")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+            }
+        }
+    }
+
+    fun equipCosmetic(cosmeticId: String) {
+        val c = ExtraCatalog.cosmeticById(cosmeticId) ?: return
+        when (c.slot) {
+            CosmeticSlot.WINGS -> extrasStore.setWings(if (extrasState.value.equippedWingsId == c.id) "" else c.id)
+            CosmeticSlot.AURA -> extrasStore.setAura(if (extrasState.value.equippedAuraId == c.id) "" else c.id)
+            CosmeticSlot.TRAIL -> extrasStore.setTrail(if (extrasState.value.equippedTrailId == c.id) "" else c.id)
+        }
+        showMessage("Стиль обновлён: ${c.name}")
+    }
+
+    fun questProgress(quest: QuestDef, profile: PlayerProfile): Int {
+        val ex = extrasState.value
+        return when (quest.metric) {
+            QuestMetric.DAILY_KILLS -> ex.dailyKills
+            QuestMetric.DAILY_CHESTS -> ex.dailyChests
+            QuestMetric.DAILY_BOSSES -> ex.dailyBosses
+            QuestMetric.DAILY_WAVES -> ex.dailyWaves
+            QuestMetric.TOTAL_KILLS -> profile.totalKills.toInt()
+            QuestMetric.TOTAL_BOSSES -> profile.bossKills.toInt()
+            QuestMetric.TOTAL_CHESTS -> profile.chestsOpened.toInt()
+        }
+    }
+
+    fun claimQuestReward(quest: QuestDef) {
+        val p = profileState.value ?: return
+        val ex = extrasState.value
+        if (quest.id in ex.claimedQuestIds) return
+        if (questProgress(quest, p) < quest.target) return
+        extrasStore.markQuestClaimed(quest.id)
+        viewModelScope.launch {
+            repository.grantGameplayReward(p, quest.rewardCoins, quest.rewardXp)
+            showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+        }
+    }
+
+    fun sendChatMessage(text: String) {
+        val clean = text.trim().take(120)
+        if (clean.isEmpty()) return
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            repository.postRoomEvent(
+                _selectedMapId.value, p.nickname, "CHAT",
+                gameEngine.playerX, gameEngine.playerY, 0f,
+                p.equippedWeaponId, "${p.nickname}: $clean"
+            )
+        }
+    }
+
+    fun sendQuickPing(label: String, color: Long) {
+        val p = profileState.value ?: return
+        gameEngine.addOrRefreshWorldPing("local_${System.currentTimeMillis()}", gameEngine.playerX, gameEngine.playerY, label, color)
+        viewModelScope.launch {
+            repository.postRoomEvent(
+                _selectedMapId.value, p.nickname, "PING",
+                gameEngine.playerX, gameEngine.playerY, 0f,
+                p.equippedWeaponId, "${p.nickname}: $label"
+            )
+            showMessage("Метка отправлена: $label")
+        }
+    }
+
+    fun sendGiftCoins(recipientUid: String, amount: Int) {
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            val res = repository.sendGiftCoins(p, recipientUid, amount)
+            if (res.isSuccess) showMessage("Подарок отправлен: $amount🪙!")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка отправки")
+        }
+    }
+
+    fun sendGiftMedkit(recipientUid: String) {
+        val p = profileState.value ?: return
+        val med = inventoryState.value.firstOrNull { it.itemDefId == "medkit_s" && it.quantity > 0L }
+        viewModelScope.launch {
+            val res = repository.sendGiftMedkit(p, recipientUid, med)
+            if (res.isSuccess) showMessage("Аптечка отправлена другу!")
+            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Нет аптечек")
+        }
+    }
+
+    fun claimGift(gift: PlayerGift) {
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            val res = repository.claimGift(p, gift)
+            if (res.isSuccess) {
+                showMessage(
+                    if (gift.giftType == "COINS") "Получен подарок: +${gift.amount}🪙 от ${gift.senderNick}!"
+                    else "Получена аптечка от ${gift.senderNick}!"
+                )
+            }
+        }
+    }
+
+    fun refreshLeaderboard() {
+        val p = profileState.value ?: return
+        viewModelScope.launch {
+            repository.syncLeaderboard(p, extrasState.value.bestWave)
+            showMessage("Таблица лидеров обновлена")
         }
     }
 

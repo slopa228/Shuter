@@ -163,3 +163,30 @@ data class AdminAuditLog(
     val reason: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class LeaderboardEntry(
+    @DocumentId val docId: String = "",
+    val userId: String = "",
+    val nickname: String = "Боец",
+    val level: Long = 1L,
+    val totalKills: Long = 0L,
+    val bossKills: Long = 0L,
+    val bestWave: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PlayerGift(
+    @DocumentId val docId: String = "",
+    val senderUid: String = "",
+    val senderNick: String = "Боец",
+    val recipientUid: String = "",
+    val giftType: String = "COINS",
+    val amount: Long = 50L,
+    val claimed: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+

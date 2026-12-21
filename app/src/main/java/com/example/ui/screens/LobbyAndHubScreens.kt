@@ -49,6 +49,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.local.LocalExtrasState
+import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
 import com.example.data.model.ItemRarity
@@ -100,18 +102,20 @@ fun MapsScreen(
     onResetCurrent: () -> Unit
 ) {
     BackHandler { onBack() }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBg)
-            .safeDrawingPadding()
-            .widthIn(max = 680.dp)
+    Box(
+        modifier = Modifier.fillMaxSize().background(VoidBg).safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        HubTopBar("КАРТЫ", coins, onBack) {
-            IconButton(onClick = onResetCurrent) {
-                Icon(Icons.Default.Refresh, contentDescription = "Сбросить сундуки и босса", tint = ElectricCyan)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 980.dp)
+        ) {
+            HubTopBar("КАРТЫ", coins, onBack) {
+                IconButton(onClick = onResetCurrent) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Сбросить сундуки и босса", tint = ElectricCyan)
+                }
             }
-        }
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -172,29 +176,35 @@ fun MapsScreen(
             }
             item { Spacer(modifier = Modifier.height(20.dp)) }
         }
+        }
     }
 }
 
 @Composable
 fun InventoryScreen(
     profile: PlayerProfile,
+    extras: LocalExtrasState,
     items: List<InventoryItem>,
     onBack: () -> Unit,
     onEquip: (InventoryItem, Boolean) -> Unit,
-    onUseConsumable: (InventoryItem) -> Unit
+    onUseConsumable: (InventoryItem) -> Unit,
+    onEquipDrone: (String) -> Unit,
+    onEquipCosmetic: (String) -> Unit
 ) {
     BackHandler { onBack() }
     val equippedWeapon = GameCatalog.weaponById(profile.equippedWeaponId)
     val equippedArmor = GameCatalog.armorById(profile.equippedArmorId)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBg)
-            .safeDrawingPadding()
-            .widthIn(max = 680.dp)
+    Box(
+        modifier = Modifier.fillMaxSize().background(VoidBg).safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        HubTopBar("ИНВЕНТАРЬ", profile.coins, onBack)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 980.dp)
+        ) {
+            HubTopBar("ИНВЕНТАРЬ", profile.coins, onBack)
 
         // Equipped Loadout Summary
         Row(
@@ -205,9 +215,9 @@ fun InventoryScreen(
                 "ОРУЖИЕ",
                 equippedWeapon.name,
                 when {
-                    equippedWeapon.mapWipe -> "Вся карта (Ваншот)"
-                    equippedWeapon.oneShot -> "Урон ∞ (Ваншот)"
-                    else -> "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}"
+                    equippedWeapon.mapWipe -> "Вся карта • ${equippedWeapon.fireCooldownSec}с"
+                    equippedWeapon.oneShot -> "Ваншот • ${equippedWeapon.fireCooldownSec}с"
+                    else -> "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets} • ${equippedWeapon.fireCooldownSec}с"
                 },
                 equippedWeapon.rarity.color,
                 Modifier.weight(1f)
@@ -262,6 +272,26 @@ fun InventoryScreen(
                                 ) {
                                     Text("ИСПОЛЬЗОВАТЬ", style = MaterialTheme.typography.labelLarge)
                                 }
+                                "DRONE" -> {
+                                    val isEq = extras.equippedDroneId == item.itemDefId
+                                    Button(
+                                        onClick = { onEquipDrone(if (isEq) "" else item.itemDefId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = if (isEq) SlateRaised else ElectricCyan, contentColor = if (isEq) DangerCrimson else VoidBg),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text(if (isEq) "СНЯТЬ ДРОНА" else "АКТИВИРОВАТЬ ДРОНА", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                                "COSMETIC" -> {
+                                    val isEq = item.itemDefId == extras.equippedWingsId || item.itemDefId == extras.equippedAuraId || item.itemDefId == extras.equippedTrailId
+                                    Button(
+                                        onClick = { onEquipCosmetic(item.itemDefId) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = if (isEq) SlateRaised else EpicViolet, contentColor = if (isEq) DangerCrimson else Color.White),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Text(if (isEq) "СНЯТЬ СТИЛЬ" else "НАДЕТЬ СТИЛЬ", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
                                 else -> if (item.equipped) {
                                     OutlinedButton(
                                         onClick = { onEquip(item, false) },
@@ -284,6 +314,7 @@ fun InventoryScreen(
                 }
                 item { Spacer(modifier = Modifier.height(20.dp)) }
             }
+        }
         }
     }
 }
@@ -312,31 +343,36 @@ fun ShopScreen(
     onBuyWeapon: (String) -> Unit,
     onBuyArmor: (String) -> Unit,
     onBuyConsumable: (String) -> Unit,
+    onBuyDrone: (String) -> Unit,
+    onBuyCosmetic: (String) -> Unit,
     onUpgrade: (statKey: String, label: String) -> Unit
 ) {
     BackHandler { onBack() }
     var tab by remember { mutableIntStateOf(0) }
     val ownedIds = remember(inventory) { inventory.map { it.itemDefId }.toSet() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(VoidBg)
-            .safeDrawingPadding()
-            .widthIn(max = 680.dp)
+    Box(
+        modifier = Modifier.fillMaxSize().background(VoidBg).safeDrawingPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        HubTopBar("МАГАЗИН", profile.coins, onBack)
-
-        TabRow(selectedTabIndex = tab, containerColor = SlateSurface, contentColor = AmberGold) {
-            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Снаряжение") })
-            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Расходники") })
-            Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Прокачка") })
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 980.dp)
         ) {
+            HubTopBar("МАГАЗИН", profile.coins, onBack)
+
+            TabRow(selectedTabIndex = tab, containerColor = SlateSurface, contentColor = AmberGold) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Оружие") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Дроны") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Стиль") })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Прокачка") })
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             when (tab) {
                 0 -> {
                     item { Text("ОРУЖИЕ", style = MaterialTheme.typography.labelLarge, color = AmberGold) }
@@ -346,9 +382,9 @@ fun ShopScreen(
                             title = w.name,
                             subtitle = w.description,
                             statText = if (w.oneShot) {
-                                "Урон ∞ (ВАНШОТ)  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}"
+                                "ВАНШОТ  •  Выстрел ${w.fireCooldownSec}с  •  Маг ${w.magSize}"
                             } else {
-                                "Урон ${w.damage}×${w.pellets}  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}"
+                                "Урон ${w.damage}×${w.pellets}  •  Выстрел ${w.fireCooldownSec}с  •  Маг ${w.magSize}"
                             },
                             price = w.price,
                             rarityColor = if (w.oneShot) DangerCrimson else w.rarity.color,
@@ -374,8 +410,10 @@ fun ShopScreen(
                             onBuy = { onBuyArmor(a.id) }
                         )
                     }
-                }
-                1 -> {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("РАСХОДНИКИ", style = MaterialTheme.typography.labelLarge, color = EmeraldHp)
+                    }
                     items(GameCatalog.consumables) { c ->
                         ShopItemCard(
                             title = c.name,
@@ -389,6 +427,38 @@ fun ShopScreen(
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = false,
                             onBuy = { onBuyConsumable(c.id) }
+                        )
+                    }
+                }
+                1 -> {
+                    item { Text("ДРОНЫ-ПОМОЩНИКИ", style = MaterialTheme.typography.labelLarge, color = ElectricCyan) }
+                    items(ExtraCatalog.drones) { d ->
+                        val owned = d.id in ownedIds
+                        ShopItemCard(
+                            title = d.name,
+                            subtitle = d.description,
+                            statText = "Урон ${d.damage}  •  +${d.coinBonusPct}% монет  •  Выстрел ${d.fireCooldownSec}с",
+                            price = d.price,
+                            rarityColor = d.rarity.color,
+                            canAfford = profile.coins >= d.price,
+                            alreadyOwned = owned,
+                            onBuy = { onBuyDrone(d.id) }
+                        )
+                    }
+                }
+                2 -> {
+                    item { Text("КРЫЛЬЯ, АУРЫ И СЛЕДЫ", style = MaterialTheme.typography.labelLarge, color = EpicViolet) }
+                    items(ExtraCatalog.cosmetics) { c ->
+                        val owned = c.id in ownedIds
+                        ShopItemCard(
+                            title = c.name,
+                            subtitle = c.description,
+                            statText = "${c.slot.labelRu}  •  ${c.rarity.labelRu}",
+                            price = c.price,
+                            rarityColor = c.rarity.color,
+                            canAfford = profile.coins >= c.price,
+                            alreadyOwned = owned,
+                            onBuy = { onBuyCosmetic(c.id) }
                         )
                     }
                 }
@@ -435,6 +505,7 @@ fun ShopScreen(
             }
             item { Spacer(modifier = Modifier.height(20.dp)) }
         }
+        }
     }
 }
 
@@ -475,5 +546,7 @@ private fun categoryLabel(cat: String): String = when (cat) {
     "WEAPON" -> "Оружие"
     "ARMOR" -> "Броня"
     "CONSUMABLE" -> "Расходник"
+    "DRONE" -> "Дрон"
+    "COSMETIC" -> "Стиль"
     else -> cat
 }

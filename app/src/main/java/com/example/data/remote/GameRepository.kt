@@ -3,6 +3,8 @@ package com.example.data.remote
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
+import com.example.data.model.LeaderboardEntry
+import com.example.data.model.PlayerGift
 import com.example.data.model.PlayerPrivateInfo
 import com.example.data.model.PlayerProfile
 import com.example.data.model.RoomBoss
@@ -927,6 +929,144 @@ class GameRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "players/$uid/inventory")
+            Result.failure(e)
+        }
+    }
+
+    // --- ONLINE LEADERBOARD (zero-PII) ---
+    fun observeLeaderboard(): Flow<List<LeaderboardEntry>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("leaderboard")
+                .limit(50)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(LeaderboardEntry::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(compareByDescending<LeaderboardEntry> { it.bossKills }.thenByDescending { it.totalKills }.thenByDescending { it.bestWave })
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "leaderboard", uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun syncLeaderboard(profile: PlayerProfile, bestWave: Int): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        return try {
+            db.collection("leaderboard").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+                    "level" to profile.level.coerceIn(1L, 999L),
+                    "totalKills" to profile.totalKills.coerceAtLeast(0L),
+                    "bossKills" to profile.bossKills.coerceAtLeast(0L),
+                    "bestWave" to bestWave.coerceIn(0, 9999).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure(Exception("Не удалось обновить таблицу лидеров"))
+        }
+    }
+
+    // --- PLAYER-TO-PLAYER GIFTS ---
+    fun observeIncomingGifts(userId: String): Flow<List<PlayerGift>> = flow {
+        emitAll(
+            db.collection("gifts")
+                .whereEqualTo("recipientUid", userId)
+                .limit(25)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(PlayerGift::class.java, ServerTimestampBehavior.ESTIMATE)
+                        .filter { !it.claimed }
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "gifts", userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun sendGiftCoins(sender: PlayerProfile, recipientUid: String, amount: Int): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val safeAmt = amount.coerceIn(10, 500)
+        if (recipientUid == uid) return Result.failure(IllegalArgumentException("Нельзя отправить подарок себе"))
+        if (sender.coins < safeAmt) return Result.failure(IllegalStateException("Недостаточно монет"))
+        return try {
+            val giftId = "gift_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+            val batch = db.batch()
+            batch.update(
+                db.collection("players").document(uid),
+                mapOf("coins" to (sender.coins - safeAmt), "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.set(
+                db.collection("gifts").document(giftId),
+                mapOf(
+                    "senderUid" to uid,
+                    "senderNick" to sender.nickname.take(20).ifBlank { "Боец" },
+                    "recipientUid" to recipientUid,
+                    "giftType" to "COINS",
+                    "amount" to safeAmt.toLong(),
+                    "claimed" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "gifts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendGiftMedkit(sender: PlayerProfile, recipientUid: String, medkitItem: InventoryItem?): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        if (recipientUid == uid) return Result.failure(IllegalArgumentException("Нельзя отправить подарок себе"))
+        if (medkitItem == null || medkitItem.quantity < 1L) return Result.failure(IllegalStateException("Нет аптечек для подарка"))
+        return try {
+            consumeItem(medkitItem)
+            val giftId = "gift_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
+            db.collection("gifts").document(giftId).set(
+                mapOf(
+                    "senderUid" to uid,
+                    "senderNick" to sender.nickname.take(20).ifBlank { "Боец" },
+                    "recipientUid" to recipientUid,
+                    "giftType" to "MEDKIT",
+                    "amount" to 1L,
+                    "claimed" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "gifts")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimGift(profile: PlayerProfile, gift: PlayerGift): Result<Unit> {
+        if (gift.claimed) return Result.success(Unit)
+        return try {
+            db.collection("gifts").document(gift.docId).update(mapOf("claimed" to true)).await()
+            if (gift.giftType == "COINS") {
+                grantGameplayReward(profile, gift.amount.toInt().coerceIn(1, 500), 15)
+            } else {
+                addInventoryItem("medkit_s", "Аптечка", "CONSUMABLE", "COMMON", 0, 0, 60, quantity = gift.amount.toInt().coerceIn(1, 5))
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "gifts/${gift.docId}")
             Result.failure(e)
         }
     }

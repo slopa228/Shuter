@@ -136,50 +136,50 @@ object GameCatalog {
     val weapons = listOf(
         WeaponDef(
             id = "rusty_pistol", name = "Пистолет «Искра»", rarity = ItemRarity.COMMON,
-            damage = 18, magSize = 12, reloadSec = 1.0f, fireCooldownSec = 0.26f,
+            damage = 18, magSize = 12, reloadSec = 1.0f, fireCooldownSec = 0.32f,
             spreadDeg = 2.0f, pellets = 1, bulletSpeed = 720f, bulletColor = 0xFFFFD54FL,
             price = 0, description = "Надёжный стартовый пистолет с быстрой перезарядкой."
         ),
         WeaponDef(
             id = "smg_viper", name = "ПП «Гадюка»", rarity = ItemRarity.RARE,
-            damage = 12, magSize = 28, reloadSec = 1.35f, fireCooldownSec = 0.095f,
+            damage = 12, magSize = 28, reloadSec = 1.35f, fireCooldownSec = 0.08f,
             spreadDeg = 7.5f, pellets = 1, bulletSpeed = 760f, bulletColor = 0xFF38BDF8L,
-            price = 320, description = "Высокая скорострельность для ближнего и среднего боя."
+            price = 320, description = "Сверхбыстрая очередь для ближнего и среднего боя."
         ),
         WeaponDef(
             id = "shotgun_boom", name = "Дробовик «Гром»", rarity = ItemRarity.RARE,
-            damage = 14, magSize = 6, reloadSec = 1.7f, fireCooldownSec = 0.58f,
+            damage = 14, magSize = 6, reloadSec = 1.7f, fireCooldownSec = 0.75f,
             spreadDeg = 19.0f, pellets = 5, bulletSpeed = 660f, bulletColor = 0xFFFF8A65L,
-            price = 480, description = "Залп из 5 дробин — разносит толпы врагов в упор."
+            price = 480, description = "Мощный залп из 5 дробин с паузой на досыл патрона."
         ),
         WeaponDef(
             id = "plasma_rifle", name = "Плазма-винтовка", rarity = ItemRarity.EPIC,
-            damage = 34, magSize = 18, reloadSec = 1.45f, fireCooldownSec = 0.20f,
+            damage = 34, magSize = 18, reloadSec = 1.45f, fireCooldownSec = 0.18f,
             spreadDeg = 1.5f, pellets = 1, bulletSpeed = 900f, bulletColor = 0xFF00E5FFL,
-            price = 880, description = "Энергетический импульс высокой точности и урона."
+            price = 880, description = "Быстрый энергетический импульс высокой точности и урона."
         ),
         WeaponDef(
             id = "frost_cannon", name = "Крио-пушка", rarity = ItemRarity.EPIC,
-            damage = 44, magSize = 10, reloadSec = 1.8f, fireCooldownSec = 0.42f,
+            damage = 44, magSize = 10, reloadSec = 1.8f, fireCooldownSec = 0.52f,
             spreadDeg = 2.5f, pellets = 1, bulletSpeed = 820f, bulletColor = 0xFF80DEEA,
-            price = 1250, frostSlow = true, description = "Замедляет врагов и босса ледяными зарядами."
+            price = 1250, frostSlow = true, description = "Замедляет врагов и босса тяжёлыми ледяными зарядами."
         ),
         WeaponDef(
             id = "solar_railgun", name = "Рельсотрон «Заря»", rarity = ItemRarity.LEGENDARY,
-            damage = 88, magSize = 6, reloadSec = 1.95f, fireCooldownSec = 0.56f,
+            damage = 88, magSize = 6, reloadSec = 1.95f, fireCooldownSec = 1.05f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1200f, bulletColor = 0xFFFFB800L,
-            price = 2100, piercing = true, description = "Пробивает врагов насквозь лучом солнечной энергии."
+            price = 2100, piercing = true, description = "Долгая зарядка, пробивает врагов насквозь лучом."
         ),
         WeaponDef(
             id = "omega_annihilator", name = "Аннигилятор «Омега»", rarity = ItemRarity.LEGENDARY,
-            damage = 500, magSize = 10, reloadSec = 1.1f, fireCooldownSec = 0.25f,
+            damage = 500, magSize = 10, reloadSec = 1.1f, fireCooldownSec = 0.90f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1600f, bulletColor = 0xFFFF1744L,
             price = 1_000_000, piercing = true, oneShot = true,
             description = "Мифическое супероружие. Уничтожает любого врага и босса с одного выстрела."
         ),
         WeaponDef(
             id = "admin_reaper", name = "Жнец Карты [АДМИН]", rarity = ItemRarity.LEGENDARY,
-            damage = 500, magSize = 20, reloadSec = 0.6f, fireCooldownSec = 0.35f,
+            damage = 500, magSize = 20, reloadSec = 0.6f, fireCooldownSec = 0.15f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1800f, bulletColor = 0xFFD946EFL,
             price = 0, piercing = true, oneShot = true, mapWipe = true, adminOnly = true,
             description = "Эксклюзивное оружие администратора: каждый выстрел стирает всех врагов и босса на карте."
@@ -239,7 +239,8 @@ object GameCatalog {
         buildLavaCoreMap(),
         ExtraMaps.buildFrozenCitadelMap(),
         ExtraMaps.buildVoidStationMap(),
-        ExtraMaps.buildShadowAbyssMap()
+        ExtraMaps.buildShadowAbyssMap(),
+        ExtraCatalog.buildSurvivalArenaMap()
     )
 
     fun mapById(id: String): GameMapDef = maps.firstOrNull { it.id == id } ?: maps.first()

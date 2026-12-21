@@ -42,6 +42,7 @@ import com.example.ui.screens.CharacterCreatorScreen
 import com.example.ui.screens.GameScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.MapsScreen
+import com.example.ui.screens.QuestsAndSocialScreen
 import com.example.ui.screens.ShopScreen
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.PixelStrikeTheme
@@ -96,7 +97,8 @@ private fun AuthenticatedGameHost(
                 GameViewModel(
                     repository = GameRepository(db),
                     currentUserId = currentUserId,
-                    userDisplayName = displayName
+                    userDisplayName = displayName,
+                    appContext = app.applicationContext
                 )
             }
         }
@@ -105,12 +107,15 @@ private fun AuthenticatedGameHost(
     val isInitializing by viewModel.isInitializing.collectAsStateWithLifecycle()
     val screen by viewModel.currentScreen.collectAsStateWithLifecycle()
     val profileOrNull by viewModel.profileState.collectAsStateWithLifecycle()
+    val extras by viewModel.extrasState.collectAsStateWithLifecycle()
     val inventory by viewModel.inventoryState.collectAsStateWithLifecycle()
     val selectedMapId by viewModel.selectedMapId.collectAsStateWithLifecycle()
     val roomPlayers by viewModel.roomPlayersState.collectAsStateWithLifecycle()
     val roomChests by viewModel.roomChestsState.collectAsStateWithLifecycle()
     val roomBoss by viewModel.roomBossState.collectAsStateWithLifecycle()
     val roomEvents by viewModel.roomEventsState.collectAsStateWithLifecycle()
+    val leaderboard by viewModel.leaderboardState.collectAsStateWithLifecycle()
+    val incomingGifts by viewModel.incomingGiftsState.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val godMode by viewModel.godMode.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
@@ -164,6 +169,7 @@ private fun AuthenticatedGameHost(
             when (screen) {
                 AppScreen.CREATOR -> CharacterCreatorScreen(
                     profile = profile,
+                    extras = extras,
                     canGoBack = true,
                     onBack = { viewModel.navigateTo(AppScreen.PLAY) },
                     onSave = { nick, skin, hairStyle, hairColor, outfit ->
@@ -173,17 +179,22 @@ private fun AuthenticatedGameHost(
                 AppScreen.PLAY -> GameScreen(
                     engine = viewModel.gameEngine,
                     profile = profile,
+                    extras = extras,
                     currentUserId = currentUserId,
                     remotePlayers = roomPlayers,
                     remoteChests = roomChests,
                     remoteBoss = roomBoss,
                     recentEvents = roomEvents,
+                    giftCount = incomingGifts.size,
                     cameraZoom = cameraZoom,
                     isAdmin = isAdmin,
                     medkitCount = medkitCount,
                     onZoomChange = { viewModel.setZoom(it) },
                     onSyncTick = { shooting, syncBoss -> viewModel.pushPresenceSnapshot(shooting, syncBoss) },
                     onUseMedkit = { viewModel.useQuickMedkit() },
+                    onTriggerUlt = { viewModel.triggerHeroUlt() },
+                    onSendChat = { viewModel.sendChatMessage(it) },
+                    onSendPing = { label, col -> viewModel.sendQuickPing(label, col) },
                     onNavigate = { viewModel.navigateTo(it) }
                 )
                 AppScreen.MAPS -> MapsScreen(
@@ -196,10 +207,13 @@ private fun AuthenticatedGameHost(
                 )
                 AppScreen.INVENTORY -> InventoryScreen(
                     profile = profile,
+                    extras = extras,
                     items = inventory,
                     onBack = { viewModel.navigateTo(AppScreen.PLAY) },
                     onEquip = { item, eq -> viewModel.equipOrUnequip(item, eq) },
-                    onUseConsumable = { item -> viewModel.useConsumable(item) }
+                    onUseConsumable = { item -> viewModel.useConsumable(item) },
+                    onEquipDrone = { viewModel.equipDrone(it) },
+                    onEquipCosmetic = { viewModel.equipCosmetic(it) }
                 )
                 AppScreen.SHOP -> ShopScreen(
                     profile = profile,
@@ -208,7 +222,25 @@ private fun AuthenticatedGameHost(
                     onBuyWeapon = { viewModel.buyWeapon(it) },
                     onBuyArmor = { viewModel.buyArmor(it) },
                     onBuyConsumable = { viewModel.buyConsumable(it) },
+                    onBuyDrone = { viewModel.buyDrone(it) },
+                    onBuyCosmetic = { viewModel.buyCosmetic(it) },
                     onUpgrade = { key, label -> viewModel.upgradeStat(key, label) }
+                )
+                AppScreen.EXTRAS -> QuestsAndSocialScreen(
+                    profile = profile,
+                    extras = extras,
+                    currentUserId = currentUserId,
+                    onlinePlayers = roomPlayers,
+                    leaderboard = leaderboard,
+                    incomingGifts = incomingGifts,
+                    questProgress = { q -> viewModel.questProgress(q, profile) },
+                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onSelectClass = { viewModel.selectHeroClass(it) },
+                    onClaimQuest = { viewModel.claimQuestReward(it) },
+                    onRefreshLeaderboard = { viewModel.refreshLeaderboard() },
+                    onSendGiftCoins = { uid, amt -> viewModel.sendGiftCoins(uid, amt) },
+                    onSendGiftMedkit = { uid -> viewModel.sendGiftMedkit(uid) },
+                    onClaimGift = { viewModel.claimGift(it) }
                 )
                 AppScreen.ADMIN -> AdminPanelScreen(
                     isAdmin = isAdmin,

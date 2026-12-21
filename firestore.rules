@@ -23,7 +23,7 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function isValidMapId(mapId) {
-      return mapId in ['ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss'];
+      return mapId in ['ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss', 'survival_arena'];
     }
     function isValidHex(color) {
       return color is string && color.size() >= 4 && color.size() <= 9 && color.matches('^#[0-9a-fA-F]{3,8}$');
@@ -76,7 +76,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.itemDefId is string && data.itemDefId.size() >= 1 && data.itemDefId.size() <= 64 &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
-        data.category in ['WEAPON', 'ARMOR', 'CONSUMABLE'] &&
+        data.category in ['WEAPON', 'ARMOR', 'CONSUMABLE', 'DRONE', 'COSMETIC'] &&
         data.rarity in ['COMMON', 'RARE', 'EPIC', 'LEGENDARY'] &&
         data.damage is int && data.damage >= 0 && data.damage <= 500 &&
         data.defense is int && data.defense >= 0 && data.defense <= 200 &&
@@ -139,7 +139,7 @@ service cloud.firestore {
       return data.mapId == mapId && isValidMapId(mapId) &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 20 &&
-        data.eventType in ['SHOT', 'CHEST', 'BOSS_KILL', 'JOIN', 'KILL'] &&
+        data.eventType in ['SHOT', 'CHEST', 'BOSS_KILL', 'JOIN', 'KILL', 'CHAT', 'PING'] &&
         data.x is number && data.x >= 0 && data.x <= 4000 &&
         data.y is number && data.y >= 0 && data.y <= 4000 &&
         data.angle is number && data.angle >= -10 && data.angle <= 10 &&
@@ -382,6 +382,53 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidMapId(mapId) && isValidId(eventId) && (existing().userId == request.auth.uid || isAdmin());
       }
+    }
+
+    // --- ZERO-PII PUBLIC LEADERBOARD ---
+    match /leaderboard/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidId(userId) && isOwner(userId) &&
+        incoming().keys().hasAll(['userId', 'nickname', 'level', 'totalKills', 'bossKills', 'bestWave', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'nickname', 'level', 'totalKills', 'bossKills', 'bestWave', 'updatedAt']) &&
+        incoming().userId == request.auth.uid &&
+        incoming().nickname is string && incoming().nickname.size() >= 2 && incoming().nickname.size() <= 20 &&
+        incoming().level is int && incoming().level >= 1 && incoming().level <= 999 &&
+        incoming().totalKills is int && incoming().totalKills >= 0 &&
+        incoming().bossKills is int && incoming().bossKills >= 0 &&
+        incoming().bestWave is int && incoming().bestWave >= 0 && incoming().bestWave <= 9999 &&
+        isValidTimestamp(incoming().updatedAt);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // --- PLAYER-TO-PLAYER GIFTS ---
+    match /gifts/{giftId} {
+      allow get: if isSignedIn() && isValidId(giftId) && (
+        existing().recipientUid == request.auth.uid ||
+        existing().senderUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid ||
+        resource.data.senderUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(giftId) &&
+        incoming().keys().hasAll(['senderUid', 'senderNick', 'recipientUid', 'giftType', 'amount', 'claimed', 'createdAt']) &&
+        incoming().keys().hasOnly(['senderUid', 'senderNick', 'recipientUid', 'giftType', 'amount', 'claimed', 'createdAt']) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().senderNick is string && incoming().senderNick.size() >= 1 && incoming().senderNick.size() <= 24 &&
+        isValidId(incoming().recipientUid) &&
+        incoming().recipientUid != request.auth.uid &&
+        incoming().giftType in ['COINS', 'MEDKIT'] &&
+        incoming().amount is int && incoming().amount >= 1 && incoming().amount <= 500 &&
+        incoming().claimed == false &&
+        isValidTimestamp(incoming().createdAt);
+      allow update: if isSignedIn() && isValidId(giftId) &&
+        existing().recipientUid == request.auth.uid &&
+        existing().claimed == false &&
+        incoming().claimed == true &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimed']);
+      allow delete: if isValidId(giftId) && (existing().recipientUid == request.auth.uid || isAdmin());
     }
   }
 }

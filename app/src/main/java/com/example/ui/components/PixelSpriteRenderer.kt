@@ -39,6 +39,8 @@ fun PixelCharacterPreview(
     outfitHex: String,
     weaponId: String = "rusty_pistol",
     armorHex: String? = null,
+    wingsId: String = "",
+    auraId: String = "",
     modifier: Modifier = Modifier
 ) {
     val skin = parseHexColor(skinHex, Color(0xFFF1C27D))
@@ -46,6 +48,8 @@ fun PixelCharacterPreview(
     val outfit = parseHexColor(outfitHex, Color(0xFF00E5FF))
     val armorColor = armorHex?.let { parseHexColor(it, outfit) }
     val weapon = GameCatalog.weaponById(weaponId)
+    val wingsDef = com.example.data.model.ExtraCatalog.cosmeticById(wingsId)
+    val auraDef = com.example.data.model.ExtraCatalog.cosmeticById(auraId)
 
     Canvas(modifier = modifier) {
         val px = minOf(size.width, size.height) / 18f
@@ -53,6 +57,24 @@ fun PixelCharacterPreview(
         val oy = (size.height - px * 18f) / 2f
         fun block(gx: Float, gy: Float, gw: Float, gh: Float, c: Color) {
             drawRect(c, Offset(ox + gx * px, oy + gy * px), Size(gw * px, gh * px))
+        }
+
+        // Aura ring behind hero
+        if (auraDef != null) {
+            drawCircle(Color(auraDef.colorHex).copy(alpha = 0.24f), radius = 8.4f * px, center = Offset(ox + 9f * px, oy + 9.5f * px))
+            drawCircle(Color(auraDef.secondaryHex).copy(alpha = 0.72f), radius = 8.2f * px, center = Offset(ox + 9f * px, oy + 9.5f * px), style = Stroke(px * 0.5f))
+        }
+
+        // Wings behind torso
+        if (wingsDef != null) {
+            val w1 = Color(wingsDef.colorHex)
+            val w2 = Color(wingsDef.secondaryHex)
+            block(0.5f, 7.2f, 4.8f, 2.2f, w1)
+            block(1.2f, 9.4f, 4.0f, 2.0f, w2)
+            block(2.0f, 11.4f, 3.2f, 1.5f, w1)
+            block(12.7f, 7.2f, 4.8f, 2.2f, w1)
+            block(12.8f, 9.4f, 4.0f, 2.0f, w2)
+            block(12.8f, 11.4f, 3.2f, 1.5f, w1)
         }
 
         // Ground shadow
@@ -157,7 +179,12 @@ fun DrawScope.drawTopDownPlayer(
     weaponId: String,
     hitFlash: Float,
     muzzleFlash: Float,
-    isLocal: Boolean
+    isLocal: Boolean,
+    wingsId: String = "",
+    auraId: String = "",
+    domeActive: Boolean = false,
+    rageActive: Boolean = false,
+    pulse: Float = 0.5f
 ) {
     val skin = if (hitFlash > 0f) Color.White else parseHexColor(skinHex, Color(0xFFF1C27D))
     val hair = if (hitFlash > 0f) Color.White else parseHexColor(hairHex, Color(0xFF1F2937))
@@ -165,6 +192,17 @@ fun DrawScope.drawTopDownPlayer(
     val weapon = GameCatalog.weaponById(weaponId)
     val bob = if (isMoving) sin(walkCycle) * 2.5f else 0f
     val legSwing = if (isMoving) sin(walkCycle) * 5f else 0f
+
+    // Equipped Aura ring
+    val auraDef = com.example.data.model.ExtraCatalog.cosmeticById(auraId)
+    if (auraDef != null) {
+        drawCircle(Color(auraDef.colorHex).copy(alpha = 0.20f + pulse * 0.14f), radius = 32f + pulse * 4f, center = Offset(x, y))
+        drawCircle(Color(auraDef.secondaryHex).copy(alpha = 0.72f), radius = 31f + pulse * 4f, center = Offset(x, y), style = Stroke(2.6f))
+    }
+    if (rageActive) {
+        drawCircle(Color(0xFFA855F7).copy(alpha = 0.30f + pulse * 0.15f), radius = 38f, center = Offset(x, y))
+        drawCircle(Color(0xFFD946EF), radius = 38f, center = Offset(x, y), style = Stroke(3f))
+    }
 
     // Ground selection ring & shadow
     drawOval(Color.Black.copy(alpha = 0.45f), Offset(x - 16f, y + 6f), Size(32f, 18f))
@@ -174,6 +212,15 @@ fun DrawScope.drawTopDownPlayer(
 
     val angleDeg = (aimAngle * 180.0 / PI).toFloat()
     rotate(degrees = angleDeg, pivot = Offset(x, y)) {
+        // Equipped Wings flapping behind shoulders
+        val wingsDef = com.example.data.model.ExtraCatalog.cosmeticById(wingsId)
+        if (wingsDef != null) {
+            val flap = sin(walkCycle * 1.4f + pulse * 3f) * 4f
+            drawRect(Color(wingsDef.colorHex), Offset(x - 20f, y - 26f - flap), Size(14f, 13f))
+            drawRect(Color(wingsDef.secondaryHex), Offset(x - 24f, y - 22f - flap), Size(8f, 9f))
+            drawRect(Color(wingsDef.colorHex), Offset(x - 20f, y + 13f + flap), Size(14f, 13f))
+            drawRect(Color(wingsDef.secondaryHex), Offset(x - 24f, y + 13f + flap), Size(8f, 9f))
+        }
         // Legs walking
         drawRect(Color(0xFF1E293B), Offset(x - 9f + legSwing, y - 12f), Size(8f, 6f))
         drawRect(Color(0xFF1E293B), Offset(x - 9f - legSwing, y + 6f), Size(8f, 6f))
@@ -228,6 +275,12 @@ fun DrawScope.drawTopDownPlayer(
         } else if (hairStyle == 5) { // helmet visor
             drawRect(Color(0xFF00E5FF), Offset(x + 4f, y - 6f + bob * 0.25f), Size(4f, 12f))
         }
+    }
+
+    // Engineer protective shield dome
+    if (domeActive) {
+        drawCircle(Color(0xFF22C55E).copy(alpha = 0.16f), radius = 68f, center = Offset(x, y))
+        drawCircle(Color(0xFF22C55E).copy(alpha = 0.85f), radius = 68f, center = Offset(x, y), style = Stroke(4f))
     }
 }
 
@@ -295,21 +348,26 @@ fun DrawScope.drawEnemySprite(e: GameEnemy) {
     }
 }
 
-fun DrawScope.drawBossSprite(boss: BossEntity, bossType: String, pulse: Float) {
+fun DrawScope.drawBossSprite(boss: BossEntity, bossType: String, pulse: Float, playerX: Float = 0f, playerY: Float = 0f) {
     if (!boss.alive) return
     val x = boss.x
     val y = boss.y
     val bodyColor = when {
         boss.hitFlash > 0f -> Color.White
+        boss.isGolden -> Color(0xFFFFB800)
         boss.slowTimer > 0f -> Color(0xFF38BDF8)
         bossType == "MECHA" -> Color(0xFF0EA5E9)
         bossType == "TITAN" -> Color(0xFFEA580C)
         else -> Color(0xFF10B981)
     }
     val coreColor = when (boss.phase) {
-        3 -> Color(0xFFFF3B5C)
+        3 -> Color(0xFFFF1744)
         2 -> Color(0xFFFFB800)
         else -> Color(0xFF00E5FF)
+    }
+    if (boss.isGolden) {
+        drawCircle(Color(0xFFFFB800).copy(alpha = 0.22f + pulse * 0.16f), radius = 66f + pulse * 10f, center = Offset(x, y))
+        drawCircle(Color(0xFFFDE047), radius = 64f, center = Offset(x, y), style = Stroke(3.5f))
     }
 
     // Telegraph warning zones before boss executes special ability
@@ -320,7 +378,17 @@ fun DrawScope.drawBossSprite(boss: BossEntity, bossType: String, pulse: Float) {
                 drawCircle(Color(0xFFFF3B5C), radius = 220f, center = Offset(x, y), style = Stroke(3f))
             }
             "BARRAGE" -> drawCircle(Color(0xFFA855F7).copy(alpha = 0.35f), radius = 64f, center = Offset(x, y), style = Stroke(4f))
-            "CHARGE" -> drawCircle(Color(0xFFFFB800).copy(alpha = 0.45f), radius = 58f, center = Offset(x, y), style = Stroke(4f))
+            "CHARGE" -> {
+                drawCircle(Color(0xFFFFB800).copy(alpha = 0.45f), radius = 58f, center = Offset(x, y), style = Stroke(4f))
+                if (playerX != 0f || playerY != 0f) {
+                    drawLine(
+                        color = Color(0xFFFF3B5C).copy(alpha = 0.72f),
+                        start = Offset(x, y),
+                        end = Offset(playerX, playerY),
+                        strokeWidth = 6f
+                    )
+                }
+            }
             "SUMMON" -> drawCircle(Color(0xFF22C55E).copy(alpha = 0.35f), radius = 78f, center = Offset(x, y), style = Stroke(4f))
         }
     }
@@ -333,12 +401,73 @@ fun DrawScope.drawBossSprite(boss: BossEntity, bossType: String, pulse: Float) {
     drawRoundRect(Color(0xFF0B101A), Offset(x - 42f, y - 42f), Size(84f, 84f), CornerRadius(12f))
     drawRoundRect(bodyColor, Offset(x - 38f, y - 38f), Size(76f, 76f), CornerRadius(10f))
     // Armored shoulders
-    drawRect(Color(0xFF1E293B), Offset(x - 48f, y - 22f), Size(16f, 44f))
-    drawRect(Color(0xFF1E293B), Offset(x + 32f, y - 22f), Size(16f, 44f))
+    drawRect(if (boss.isGolden) Color(0xFFB45309) else Color(0xFF1E293B), Offset(x - 48f, y - 22f), Size(16f, 44f))
+    drawRect(if (boss.isGolden) Color(0xFFB45309) else Color(0xFF1E293B), Offset(x + 32f, y - 22f), Size(16f, 44f))
     // Glowing reactor core & visor
     drawCircle(coreColor, radius = 14f + pulse * 3f, center = Offset(x, y))
     drawRect(Color(0xFFFFF8DC), Offset(x - 18f, y - 24f), Size(12f, 8f))
     drawRect(Color(0xFFFFF8DC), Offset(x + 6f, y - 24f), Size(12f, 8f))
+}
+
+fun DrawScope.drawCompanionDrone(x: Float, y: Float, angle: Float, colorHex: Long, pulse: Float) {
+    val c = Color(colorHex)
+    drawCircle(c.copy(alpha = 0.25f + pulse * 0.14f), radius = 18f, center = Offset(x, y))
+    val deg = (angle * 180.0 / PI).toFloat()
+    rotate(degrees = deg, pivot = Offset(x, y)) {
+        drawRoundRect(Color(0xFF0B101A), Offset(x - 11f, y - 11f), Size(22f, 22f), CornerRadius(6f))
+        drawRoundRect(c, Offset(x - 9f, y - 9f), Size(18f, 18f), CornerRadius(5f))
+        drawRect(Color.White, Offset(x + 4f, y - 3f), Size(8f, 6f))
+    }
+}
+
+fun DrawScope.drawTeleporterPad(x: Float, y: Float, colorHex: Long, timeSec: Float) {
+    val c = Color(colorHex)
+    drawCircle(c.copy(alpha = 0.20f), radius = 36f, center = Offset(x, y))
+    drawCircle(c, radius = 34f, center = Offset(x, y), style = Stroke(4f))
+    rotate(degrees = timeSec * 120f, pivot = Offset(x, y)) {
+        drawRect(c.copy(alpha = 0.7f), Offset(x - 14f, y - 14f), Size(28f, 28f), style = Stroke(3f))
+    }
+    drawCircle(Color.White.copy(alpha = 0.8f), radius = 6f, center = Offset(x, y))
+}
+
+fun DrawScope.drawTrapPad(t: com.example.data.model.TrapPad, active: Boolean, warning: Boolean) {
+    val baseCol = when {
+        active -> Color(0xFFFF1744)
+        warning -> Color(0xFFFFB800)
+        else -> Color(0xFF334155)
+    }
+    drawRect(baseCol.copy(alpha = if (active) 0.50f else if (warning) 0.30f else 0.42f), Offset(t.x, t.y), Size(t.w, t.h))
+    drawRect(baseCol, Offset(t.x, t.y), Size(t.w, t.h), style = Stroke(3f))
+    if (active) {
+        val step = 24f
+        var py = t.y + 12f
+        while (py < t.y + t.h - 8f) {
+            var px = t.x + 12f
+            while (px < t.x + t.w - 8f) {
+                drawCircle(Color.White, radius = 4f, center = Offset(px, py))
+                px += step
+            }
+            py += step
+        }
+    }
+}
+
+fun DrawScope.drawBreakableWall(bw: com.example.game.RuntimeBreakable) {
+    if (bw.broken) return
+    val hpFrac = (bw.hp.toFloat() / bw.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+    drawRect(Color.Black.copy(alpha = 0.4f), Offset(bw.x + 5f, bw.y + 6f), Size(bw.w, bw.h))
+    drawRect(Color(0xFF92400E), Offset(bw.x, bw.y), Size(bw.w, bw.h))
+    drawRect(Color(0xFFD97706), Offset(bw.x + 5f, bw.y + 5f), Size(bw.w - 10f, bw.h - 10f))
+    drawRect(Color(0xFFFFB800).copy(alpha = 0.8f), Offset(bw.x + bw.w / 2f - 6f, bw.y + bw.h / 2f - 6f), Size(12f, 12f))
+    drawRect(Color(0xFF0B101A), Offset(bw.x, bw.y), Size(bw.w, bw.h), style = Stroke(3f))
+    // Crack line when damaged
+    if (hpFrac < 0.85f) {
+        drawLine(Color(0xFF0B101A), Offset(bw.x + 12f, bw.y + 10f), Offset(bw.x + bw.w - 14f, bw.y + bw.h - 10f), strokeWidth = 3f)
+    }
+    if (hpFrac < 1f) {
+        drawRect(Color(0xFF0B101A), Offset(bw.x + 4f, bw.y - 10f), Size(bw.w - 8f, 6f))
+        drawRect(Color(0xFFFFB800), Offset(bw.x + 5f, bw.y - 9f), Size((bw.w - 10f) * hpFrac, 4f))
+    }
 }
 
 fun DrawScope.drawRemotePlayer(rp: RoomPlayer) {
@@ -378,7 +507,8 @@ fun DrawScope.drawMinimapOverlay(
     enemies: List<GameEnemy>,
     boss: BossEntity,
     explored: BooleanArray,
-    gridSize: Int
+    gridSize: Int,
+    pings: List<com.example.game.WorldPing> = emptyList()
 ) {
     val scale = mapSizePx / worldSize
     // Backing
@@ -429,8 +559,13 @@ fun DrawScope.drawMinimapOverlay(
     if (boss.alive) {
         val bx = topLeft.x + boss.x * scale
         val by = topLeft.y + boss.y * scale
-        drawCircle(Color(0xFFA855F7).copy(alpha = 0.45f), radius = 6.8f, center = Offset(bx, by))
-        drawCircle(Color(0xFFA855F7), radius = 4.2f, center = Offset(bx, by))
+        val bc = if (boss.isGolden) Color(0xFFFFB800) else Color(0xFFA855F7)
+        drawCircle(bc.copy(alpha = 0.45f), radius = 6.8f, center = Offset(bx, by))
+        drawCircle(bc, radius = 4.2f, center = Offset(bx, by))
+    }
+    // Team Pings
+    pings.forEach { p ->
+        drawCircle(Color(p.color), radius = 5.5f, center = Offset(topLeft.x + p.x * scale, topLeft.y + p.y * scale), style = Stroke(2f))
     }
     // Remote online players
     remotePlayers.forEach { rp ->
