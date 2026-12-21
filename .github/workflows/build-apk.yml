@@ -51,6 +51,13 @@ jobs:
             echo "::warning::GOOGLE_SERVICES_JSON points to '$PROJECT_ID' instead of 'gen-lang-client-0931003201'!"
           fi
 
+      - name: Restore cached debug.keystore
+        id: cache-keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: pixelstrike-debug-keystore-v1
+
       - name: Prepare debug.keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -66,14 +73,28 @@ jobs:
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated new debug.keystore. Add these fingerprints to Firebase Console!"
+            echo "Generated persistent cached debug.keystore."
           fi
           SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk '/SHA1:/{print $2; exit}')
+          SHA256=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk '/SHA256:/{print $2; exit}')
           SHA1_CLEAN=$(echo "$SHA1" | tr -d ':' | tr 'A-F' 'a-f')
           echo "APK signing SHA-1: $SHA1"
+          echo "### Firebase Signing Fingerprints" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-1:** \`$SHA1\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA-256:** \`$SHA256\`" >> "$GITHUB_STEP_SUMMARY"
           if ! grep -qi "$SHA1_CLEAN" app/google-services.json; then
-            echo "::warning::Signing SHA-1 ($SHA1) is NOT registered in app/google-services.json! Google Sign-In will fail until added in Firebase Console or debug.keystore.base64 is used."
+            echo "::warning::Add SHA-1 $SHA1 to Firebase Console -> Default Gemini Project -> Project settings -> com.aistudio.pixelstrike.vkrqmx"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "> Add this SHA-1 in Firebase Console (**Default Gemini Project** → Project settings → \`com.aistudio.pixelstrike.vkrqmx\` → Add fingerprint)." >> "$GITHUB_STEP_SUMMARY"
           fi
+          base64 -w 0 debug.keystore > debug-keystore-base64.txt
+
+      - name: Upload keystore backup (for DEBUG_KEYSTORE_BASE64 secret)
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore-base64
+          path: debug-keystore-base64.txt
+          retention-days: 7
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
