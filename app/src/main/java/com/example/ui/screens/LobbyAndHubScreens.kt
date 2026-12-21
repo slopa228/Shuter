@@ -196,7 +196,13 @@ fun InventoryScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LoadoutCard("ОРУЖИЕ", equippedWeapon.name, "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}", equippedWeapon.rarity.color, Modifier.weight(1f))
+            LoadoutCard(
+                "ОРУЖИЕ",
+                equippedWeapon.name,
+                if (equippedWeapon.oneShot) "Урон ∞ (Ваншот)" else "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}",
+                equippedWeapon.rarity.color,
+                Modifier.weight(1f)
+            )
             LoadoutCard("БРОНЯ", equippedArmor?.name ?: "Снята", "Защита ${profile.defenseRating}  +${profile.maxArmor} щит", equippedArmor?.rarity?.color ?: SlateBorder, Modifier.weight(1f))
         }
 
@@ -231,7 +237,11 @@ fun InventoryScreen(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (item.damage > 0) Text("Урон: ${item.damage}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                                if (item.itemDefId == "omega_annihilator") {
+                                    Text("Урон: ∞ (Ваншот)", style = MaterialTheme.typography.bodyMedium, color = DangerCrimson)
+                                } else if (item.damage > 0) {
+                                    Text("Урон: ${item.damage}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                                }
                                 if (item.defense > 0) Text("Защита: ${item.defense}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
                                 if (item.bonusHp > 0) Text("+HP: ${item.bonusHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
                             }
@@ -326,9 +336,13 @@ fun ShopScreen(
                         ShopItemCard(
                             title = w.name,
                             subtitle = w.description,
-                            statText = "Урон ${w.damage}×${w.pellets}  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}",
+                            statText = if (w.oneShot) {
+                                "Урон ∞ (ВАНШОТ)  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}"
+                            } else {
+                                "Урон ${w.damage}×${w.pellets}  •  Маг ${w.magSize}  •  ${w.rarity.labelRu}"
+                            },
                             price = w.price,
-                            rarityColor = w.rarity.color,
+                            rarityColor = if (w.oneShot) DangerCrimson else w.rarity.color,
                             canAfford = profile.coins >= w.price,
                             alreadyOwned = owned,
                             onBuy = { onBuyWeapon(w.id) }
@@ -441,7 +455,8 @@ private fun ShopItemCard(
                 colors = ButtonDefaults.buttonColors(containerColor = if (alreadyOwned) SlateRaised else AmberGold, contentColor = VoidBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
-                Text(if (alreadyOwned) "УЖЕ В ИНВЕНТАРЕ" else "КУПИТЬ ЗА $price 🪙", style = MaterialTheme.typography.labelLarge)
+                val formattedPrice = price.toString().reversed().chunked(3).joinToString(" ").reversed()
+                Text(if (alreadyOwned) "УЖЕ В ИНВЕНТАРЕ" else "КУПИТЬ ЗА $formattedPrice 🪙", style = MaterialTheme.typography.labelLarge)
             }
         }
     }

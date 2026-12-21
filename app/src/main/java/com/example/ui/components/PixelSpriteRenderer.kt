@@ -132,7 +132,10 @@ fun PixelCharacterPreview(
         val wc = Color(weapon.bulletColor)
         block(12.4f, 10.6f, 4.2f, 1.5f, Color(0xFF1E293B))
         block(13.2f, 10.8f, 2.8f, 0.8f, wc)
-        if (weapon.piercing) {
+        if (weapon.oneShot) {
+            block(12.2f, 10.0f, 5.2f, 2.4f, Color(0xFFFF1744))
+            block(14.8f, 9.8f, 2.2f, 2.8f, Color(0xFFFFB800))
+        } else if (weapon.piercing) {
             block(15.6f, 10.3f, 2.0f, 1.8f, Color(0xFFFFB800))
         }
     }
@@ -178,6 +181,7 @@ fun DrawScope.drawTopDownPlayer(
 
         // Weapon barrel
         val barrelLen = when (weapon.id) {
+            "omega_annihilator" -> 34f
             "solar_railgun" -> 30f
             "plasma_rifle", "frost_cannon" -> 26f
             "shotgun_boom" -> 24f
@@ -185,8 +189,11 @@ fun DrawScope.drawTopDownPlayer(
             else -> 18f
         }
         drawRect(Color(0xFF0B101A), Offset(x + 4f, y + 3f), Size(barrelLen + 2f, 9f))
-        drawRect(Color(0xFF475569), Offset(x + 5f, y + 4f), Size(barrelLen, 7f))
+        drawRect(if (weapon.oneShot) Color(0xFF7F1D1D) else Color(0xFF475569), Offset(x + 5f, y + 4f), Size(barrelLen, 7f))
         drawRect(Color(weapon.bulletColor), Offset(x + barrelLen - 2f, y + 5f), Size(6f, 5f))
+        if (weapon.oneShot) {
+            drawRect(Color(0xFFFFB800), Offset(x + 12f, y + 5.5f), Size(barrelLen - 16f, 4f))
+        }
 
         // Muzzle flash
         if (muzzleFlash > 0f) {

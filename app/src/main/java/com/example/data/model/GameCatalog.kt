@@ -26,6 +26,7 @@ data class WeaponDef(
     val price: Int,
     val piercing: Boolean = false,
     val frostSlow: Boolean = false,
+    val oneShot: Boolean = false,
     val description: String
 )
 
@@ -165,6 +166,13 @@ object GameCatalog {
             damage = 88, magSize = 6, reloadSec = 1.95f, fireCooldownSec = 0.56f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1200f, bulletColor = 0xFFFFB800L,
             price = 2100, piercing = true, description = "Пробивает врагов насквозь лучом солнечной энергии."
+        ),
+        WeaponDef(
+            id = "omega_annihilator", name = "Аннигилятор «Омега»", rarity = ItemRarity.LEGENDARY,
+            damage = 500, magSize = 10, reloadSec = 1.1f, fireCooldownSec = 0.25f,
+            spreadDeg = 0f, pellets = 1, bulletSpeed = 1600f, bulletColor = 0xFFFF1744L,
+            price = 1_000_000, piercing = true, oneShot = true,
+            description = "Мифическое супероружие. Уничтожает любого врага и босса с одного выстрела."
         )
     )
 

@@ -66,6 +66,7 @@ data class Bullet(
     val life: Float = 1.6f,
     val piercing: Boolean = false,
     val frostSlow: Boolean = false,
+    val oneShot: Boolean = false,
     val hitIds: MutableSet<Int> = mutableSetOf()
 )
 
@@ -319,7 +320,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
         val roll = Random.nextInt(100)
         return when {
             chest.tier == "GOLD" && roll < 55 -> {
-                val w = GameCatalog.weapons.filter { it.price >= 480 }.random()
+                val w = GameCatalog.weapons.filter { it.price >= 480 && !it.oneShot }.random()
                 LootResult(chest.docId, coinBase, xp, w.id, w.name, "WEAPON", w.rarity.name, itemDamage = w.damage, summary = "+${w.name} +${coinBase}🪙")
             }
             chest.tier == "GOLD" && roll < 88 -> {
@@ -327,7 +328,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                 LootResult(chest.docId, coinBase, xp, a.id, a.name, "ARMOR", a.rarity.name, itemDefense = a.defense, itemBonusHp = a.bonusHp, summary = "+${a.name} +${coinBase}🪙")
             }
             chest.tier == "SILVER" && roll < 40 -> {
-                val w = GameCatalog.weapons.filter { it.price in 300..900 }.random()
+                val w = GameCatalog.weapons.filter { it.price in 300..900 && !it.oneShot }.random()
                 LootResult(chest.docId, coinBase, xp, w.id, w.name, "WEAPON", w.rarity.name, itemDamage = w.damage, summary = "+${w.name} +${coinBase}🪙")
             }
             roll < 80 -> {
@@ -436,16 +437,17 @@ class GameEngine(private val callbacks: GameCallbacks) {
                             damage = dmg,
                             color = weapon.bulletColor,
                             fromPlayer = true,
-                            radius = if (weapon.piercing) 7f else 5f,
+                            radius = if (weapon.oneShot) 9.5f else if (weapon.piercing) 7f else 5f,
                             piercing = weapon.piercing,
-                            frostSlow = weapon.frostSlow
+                            frostSlow = weapon.frostSlow,
+                            oneShot = weapon.oneShot
                         )
                     )
                 }
                 ammoInMag--
                 fireCooldown = weapon.fireCooldownSec
-                muzzleFlash = 0.09f
-                screenShake = max(screenShake, if (weapon.pellets > 1) 4.5f else 2.2f)
+                muzzleFlash = if (weapon.oneShot) 0.14f else 0.09f
+                screenShake = max(screenShake, if (weapon.oneShot) 7.5f else if (weapon.pellets > 1) 4.5f else 2.2f)
                 if (ammoInMag == 0) reloadTimer = weapon.reloadSec
                 if (shotEventThrottle <= 0f) {
                     shotEventThrottle = 0.45f
@@ -677,13 +679,21 @@ class GameEngine(private val callbacks: GameCallbacks) {
             if (b.fromPlayer) {
                 for (e in enemies) {
                     if (e.id !in b.hitIds && hypot(nx - e.x, ny - e.y) < e.radius + b.radius) {
-                        e.hp -= b.damage
+                        val dealt = if (b.oneShot) e.hp.coerceAtLeast(1) else b.damage
+                        e.hp = (e.hp - dealt).coerceAtLeast(0)
                         e.hitFlash = 0.12f
                         e.aggroed = true
                         if (b.frostSlow) e.slowTimer = 2.5f
                         b.hitIds.add(e.id)
-                        floatingTexts.add(FloatingText(e.x, e.y - e.radius, "-${b.damage}", if (b.frostSlow) 0xFF80DEEAL else 0xFFFFFFFFL))
-                        spawnBurst(nx, ny, b.color, 5)
+                        floatingTexts.add(
+                            FloatingText(
+                                e.x,
+                                e.y - e.radius,
+                                if (b.oneShot) "ВАНШОТ!" else "-$dealt",
+                                if (b.oneShot) 0xFFFF1744L else if (b.frostSlow) 0xFF80DEEAL else 0xFFFFFFFFL
+                            )
+                        )
+                        spawnBurst(nx, ny, b.color, if (b.oneShot) 12 else 5)
                         if (!b.piercing) {
                             remove = true
                             break
@@ -691,13 +701,21 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     }
                 }
                 if (!remove && boss.alive && -999 !in b.hitIds && hypot(nx - boss.x, ny - boss.y) < 40f + b.radius) {
-                    boss.hp = (boss.hp - b.damage).coerceAtLeast(0)
+                    val dealt = if (b.oneShot) boss.hp.coerceAtLeast(1) else b.damage
+                    boss.hp = (boss.hp - dealt).coerceAtLeast(0)
                     boss.hitFlash = 0.1f
                     boss.dirtySync = true
                     if (b.frostSlow) boss.slowTimer = 2.0f
                     b.hitIds.add(-999)
-                    floatingTexts.add(FloatingText(boss.x, boss.y - 44f, "-${b.damage}", 0xFFFFB800L))
-                    spawnBurst(nx, ny, 0xFFFFB800L, 6)
+                    floatingTexts.add(
+                        FloatingText(
+                            boss.x,
+                            boss.y - 44f,
+                            if (b.oneShot) "ВАНШОТ!" else "-$dealt",
+                            if (b.oneShot) 0xFFFF1744L else 0xFFFFB800L
+                        )
+                    )
+                    spawnBurst(nx, ny, if (b.oneShot) 0xFFFF1744L else 0xFFFFB800L, if (b.oneShot) 18 else 6)
                     if (boss.hp <= 0) {
                         boss.alive = false
                         sessionKills += 3
