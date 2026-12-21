@@ -172,7 +172,14 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             errorMessage = msg
                         },
                         scope = scope,
-                        onAuthCancelled = { isLoading = false }
+                        onAuthCancelled = { detail ->
+                            isLoading = false
+                            errorMessage = if (detail != null) {
+                                "Вход отменён ($detail). Если окно закрылось сразу после выбора аккаунта — проверьте SHA-1 ключа и google-services.json в Firebase."
+                            } else {
+                                "Вход отменён. Если не заходит после выбора аккаунта — проверьте SHA-1 и google-services.json."
+                            }
+                        }
                     )
                 },
                 enabled = !isLoading,
