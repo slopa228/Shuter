@@ -351,6 +351,21 @@ private fun PvpArenaView(
     var aimActive by remember { mutableStateOf(false) }
     var firing by remember { mutableStateOf(false) }
     var frameTick by remember { mutableLongStateOf(0L) }
+    val enemyNamePaint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 16f
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
+    val pvpFloatPaint = remember {
+        android.graphics.Paint().apply {
+            textSize = 22f
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
 
     val waitingForFriend = !isBotMode && (activeRoom == null || activeRoom.status == "WAITING")
     val weapon = GameCatalog.weaponById(profile.equippedWeaponId)
@@ -475,13 +490,7 @@ private fun PvpArenaView(
                     val hpFrac = (opp.hp.toFloat() / opp.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
                     drawRect(Color(0xFF0A0A0A), Offset(opp.x - bw / 2f - 1f, opp.y - 34f), Size(bw + 2f, 7f))
                     drawRect(DangerCrimson, Offset(opp.x - bw / 2f, opp.y - 33f), Size(bw * hpFrac, 5f))
-                    val p = android.graphics.Paint().apply {
-                        color = android.graphics.Color.WHITE
-                        textSize = 16f
-                        textAlign = android.graphics.Paint.Align.CENTER
-                        isFakeBoldText = true
-                    }
-                    drawContext.canvas.nativeCanvas.drawText(opp.nickname, opp.x, opp.y - 40f, p)
+                    drawContext.canvas.nativeCanvas.drawText(opp.nickname, opp.x, opp.y - 40f, enemyNamePaint)
                 }
 
                 // Local player
@@ -515,33 +524,22 @@ private fun PvpArenaView(
                     drawRect(Color(pt.color).copy(alpha = (pt.life / pt.maxLife).coerceIn(0f, 1f)), Offset(pt.x, pt.y), Size(pt.size, pt.size))
                 }
 
-                // Floating damage numbers
-                val floatPaint = android.graphics.Paint().apply {
-                    textSize = 22f
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    isFakeBoldText = true
-                }
+                // Floating damage numbers (reuses hoisted pvpFloatPaint)
                 engine.floatingTexts.forEach { ft ->
-                    floatPaint.color = ft.color.toInt()
-                    floatPaint.alpha = (ft.life * 255f).toInt().coerceIn(0, 255)
-                    drawContext.canvas.nativeCanvas.drawText(ft.text, ft.x, ft.y, floatPaint)
+                    pvpFloatPaint.color = ft.color.toInt()
+                    pvpFloatPaint.alpha = (ft.life * 255f).toInt().coerceIn(0, 255)
+                    drawContext.canvas.nativeCanvas.drawText(ft.text, ft.x, ft.y, pvpFloatPaint)
                 }
             }
 
-            // Dusk vignette
-            val vigR = maxOf(size.width, size.height) * 0.72f
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.55f to Color(0xFF080A08).copy(alpha = 0.16f),
-                        1.0f to Color(0xFF050705).copy(alpha = 0.56f)
-                    ),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    radius = vigR
-                ),
-                size = size
-            )
+            // Fast zero-allocation edge vignette
+            val edgeCol = Color(0xFF050705).copy(alpha = 0.40f)
+            val edgeT = size.height * 0.13f
+            val edgeS = size.width * 0.11f
+            drawRect(edgeCol, Offset.Zero, Size(size.width, edgeT))
+            drawRect(edgeCol, Offset(0f, size.height - edgeT), Size(size.width, edgeT))
+            drawRect(edgeCol.copy(alpha = 0.28f), Offset.Zero, Size(edgeS, size.height))
+            drawRect(edgeCol.copy(alpha = 0.28f), Offset(size.width - edgeS, 0f), Size(edgeS, size.height))
         }
 
         // --- TOP SCOREBOARD & BACK ---

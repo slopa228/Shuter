@@ -21,11 +21,15 @@ import com.example.game.GroundDecal
 import kotlin.math.PI
 import kotlin.math.sin
 
+private val hexColorCache = HashMap<String, Color>(32)
+
 fun parseHexColor(hex: String, fallback: Color = Color(0xFF00E5FF)): Color {
-    return try {
-        Color(android.graphics.Color.parseColor(hex))
-    } catch (_: Exception) {
-        fallback
+    return hexColorCache.getOrPut(hex) {
+        try {
+            Color(android.graphics.Color.parseColor(hex))
+        } catch (_: Exception) {
+            fallback
+        }
     }
 }
 

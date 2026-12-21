@@ -136,7 +136,7 @@ private data class HudSnapshot(
     val bossHp: Int = 1,
     val bossMaxHp: Int = 1,
     val bossPhase: Int = 1,
-    val bossDist: Float = 9999f,
+    val showBossBar: Boolean = false,
     val survivalWave: Int = 1,
     val isSurvival: Boolean = false,
     val enemiesLeft: Int = 0
@@ -210,9 +210,36 @@ fun GameScreen(
         }
     }
 
+    // Hoisted drawing objects to eliminate GC allocations inside the 60 FPS Canvas loop
+    val pingPaint = remember {
+        android.graphics.Paint().apply {
+            textSize = 18f
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
+    val playerNamePaint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 20f
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
+    val floatTextPaint = remember {
+        android.graphics.Paint().apply {
+            textSize = 22f
+            textAlign = android.graphics.Paint.Align.CENTER
+            isFakeBoldText = true
+        }
+    }
+    val conePath = remember { Path() }
+    val arrowPath = remember { Path() }
+
     LaunchedEffect(engine, profile.equippedWeaponId, heroClass) {
         var lastNanos = 0L
         var syncAccum = 0f
+        var hudAccum = 0f
         while (true) {
             withFrameNanos { nanos ->
                 if (lastNanos == 0L) {
@@ -224,46 +251,50 @@ fun GameScreen(
                 elapsedSec += dt
                 val syncBoss = engine.step(dt, joyX, joyY, firing, profile, aimX, aimY)
                 syncAccum += dt
-                if (syncAccum >= 0.18f || syncBoss) {
+                if (syncAccum >= 0.25f || syncBoss) {
                     syncAccum = 0f
                     onSyncTick(firing, syncBoss)
                 }
-                val bDist = hypot(engine.boss.x - engine.playerX, engine.boss.y - engine.playerY)
-                val activeW = GameCatalog.weaponById(profile.equippedWeaponId)
-                val readyFrac = when {
-                    engine.reloadTimer > 0f -> (1f - engine.reloadTimer / activeW.reloadSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
-                    engine.fireCooldown > 0f -> (1f - engine.fireCooldown / activeW.fireCooldownSec.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
-                    else -> 1f
+                hudAccum += dt
+                if (hudAccum >= 0.1f) {
+                    hudAccum = 0f
+                    val bDist = hypot(engine.boss.x - engine.playerX, engine.boss.y - engine.playerY)
+                    val activeW = GameCatalog.weaponById(profile.equippedWeaponId)
+                    val readyFrac = when {
+                        engine.reloadTimer > 0f -> (1f - engine.reloadTimer / activeW.reloadSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+                        engine.fireCooldown > 0f -> (1f - engine.fireCooldown / activeW.fireCooldownSec.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
+                        else -> 1f
+                    }
+                    val ultFrac = (1f - engine.ultCooldown / heroClass.cooldownSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+                    val nextHud = HudSnapshot(
+                        hp = engine.hp,
+                        maxHp = engine.maxHp,
+                        armor = engine.armor,
+                        maxArmor = engine.maxArmor,
+                        alive = engine.alive,
+                        respawnSec = (engine.respawnTimer.toInt() + 1).coerceAtLeast(1),
+                        ammoInMag = engine.ammoInMag,
+                        maxAmmo = engine.maxAmmo,
+                        reloading = engine.reloadTimer > 0f,
+                        fireReadyFraction = readyFrac,
+                        ultReadyFraction = ultFrac,
+                        ultCooldownSec = engine.ultCooldown,
+                        nearChest = engine.nearbyChestId != null,
+                        mapName = engine.mapDef.name,
+                        explorationPct = engine.explorationPercent(),
+                        bossAlive = engine.boss.alive,
+                        bossGolden = engine.boss.isGolden,
+                        bossName = if (engine.boss.isGolden) "Золотой ${engine.mapDef.bossName}" else engine.mapDef.bossName,
+                        bossHp = engine.boss.hp,
+                        bossMaxHp = engine.boss.maxHp.coerceAtLeast(1),
+                        bossPhase = engine.boss.phase,
+                        showBossBar = engine.boss.alive && (bDist < 960f || engine.boss.hp < engine.boss.maxHp),
+                        survivalWave = engine.survivalWave,
+                        isSurvival = engine.isSurvivalMode(),
+                        enemiesLeft = engine.enemies.size
+                    )
+                    if (nextHud != hud) hud = nextHud
                 }
-                val ultFrac = (1f - engine.ultCooldown / heroClass.cooldownSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
-                val nextHud = HudSnapshot(
-                    hp = engine.hp,
-                    maxHp = engine.maxHp,
-                    armor = engine.armor,
-                    maxArmor = engine.maxArmor,
-                    alive = engine.alive,
-                    respawnSec = (engine.respawnTimer.toInt() + 1).coerceAtLeast(1),
-                    ammoInMag = engine.ammoInMag,
-                    maxAmmo = engine.maxAmmo,
-                    reloading = engine.reloadTimer > 0f,
-                    fireReadyFraction = readyFrac,
-                    ultReadyFraction = ultFrac,
-                    ultCooldownSec = engine.ultCooldown,
-                    nearChest = engine.nearbyChestId != null,
-                    mapName = engine.mapDef.name,
-                    explorationPct = engine.explorationPercent(),
-                    bossAlive = engine.boss.alive,
-                    bossGolden = engine.boss.isGolden,
-                    bossName = if (engine.boss.isGolden) "Золотой ${engine.mapDef.bossName}" else engine.mapDef.bossName,
-                    bossHp = engine.boss.hp,
-                    bossMaxHp = engine.boss.maxHp.coerceAtLeast(1),
-                    bossPhase = engine.boss.phase,
-                    bossDist = bDist,
-                    survivalWave = engine.survivalWave,
-                    isSurvival = engine.isSurvivalMode(),
-                    enemiesLeft = engine.enemies.size
-                )
-                if (nextHud != hud) hud = nextHud
                 renderTrigger++
             }
         }
@@ -334,34 +365,18 @@ fun GameScreen(
                 // Chests
                 engine.chests.forEach { chest -> drawPixelChest(chest, pulse) }
 
-                // Warm lantern pool around player & subtle flashlight beam cone
+                // Fast zero-allocation warm lantern pool & translucent flashlight cone
                 if (engine.alive) {
-                    val lampR = 235f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFD885).copy(alpha = 0.22f), Color(0xFFFFB74D).copy(alpha = 0.08f), Color.Transparent),
-                            center = Offset(engine.playerX, engine.playerY),
-                            radius = lampR
-                        ),
-                        radius = lampR,
-                        center = Offset(engine.playerX, engine.playerY)
-                    )
-                    val spread = 0.36f
-                    val beamLen = 290f
-                    val cone = Path().apply {
-                        moveTo(engine.playerX, engine.playerY)
-                        lineTo(engine.playerX + cos(engine.aimAngle - spread) * beamLen, engine.playerY + sin(engine.aimAngle - spread) * beamLen)
-                        lineTo(engine.playerX + cos(engine.aimAngle + spread) * beamLen, engine.playerY + sin(engine.aimAngle + spread) * beamLen)
-                        close()
-                    }
-                    drawPath(
-                        path = cone,
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFF3C4).copy(alpha = 0.16f), Color.Transparent),
-                            center = Offset(engine.playerX, engine.playerY),
-                            radius = beamLen
-                        )
-                    )
+                    drawCircle(Color(0xFFFFB74D).copy(alpha = 0.06f), radius = 225f, center = Offset(engine.playerX, engine.playerY))
+                    drawCircle(Color(0xFFFFD885).copy(alpha = 0.10f), radius = 128f, center = Offset(engine.playerX, engine.playerY))
+                    val spread = 0.34f
+                    val beamLen = 275f
+                    conePath.reset()
+                    conePath.moveTo(engine.playerX, engine.playerY)
+                    conePath.lineTo(engine.playerX + cos(engine.aimAngle - spread) * beamLen, engine.playerY + sin(engine.aimAngle - spread) * beamLen)
+                    conePath.lineTo(engine.playerX + cos(engine.aimAngle + spread) * beamLen, engine.playerY + sin(engine.aimAngle + spread) * beamLen)
+                    conePath.close()
+                    drawPath(path = conePath, color = Color(0xFFFFF3C4).copy(alpha = 0.10f))
                 }
 
                 // Enemies (Zombies & Shooting Skeletons)
@@ -370,12 +385,7 @@ fun GameScreen(
                 // Boss with laser charge telegraph line
                 drawBossSprite(engine.boss, map.bossType, pulse, engine.playerX, engine.playerY)
 
-                // World Team Pings
-                val pingPaint = android.graphics.Paint().apply {
-                    textSize = 18f
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    isFakeBoldText = true
-                }
+                // World Team Pings (reuses hoisted pingPaint)
                 engine.worldPings.forEach { pg ->
                     drawCircle(Color(pg.color).copy(alpha = 0.25f + pulse * 0.2f), radius = 36f + pulse * 10f, center = Offset(pg.x, pg.y))
                     drawCircle(Color(pg.color), radius = 36f, center = Offset(pg.x, pg.y), style = Stroke(3f))
@@ -383,16 +393,10 @@ fun GameScreen(
                     drawContext.canvas.nativeCanvas.drawText(pg.text, pg.x, pg.y - 44f, pingPaint)
                 }
 
-                // Remote online players
-                val textPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.WHITE
-                    textSize = 20f
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    isFakeBoldText = true
-                }
+                // Remote online players (reuses hoisted playerNamePaint)
                 otherPlayers.forEach { rp ->
                     drawRemotePlayer(rp)
-                    drawContext.canvas.nativeCanvas.drawText(rp.nickname, rp.x.toFloat(), rp.y.toFloat() - 36f, textPaint)
+                    drawContext.canvas.nativeCanvas.drawText(rp.nickname, rp.x.toFloat(), rp.y.toFloat() - 36f, playerNamePaint)
                 }
 
                 // Companion drone
@@ -441,35 +445,24 @@ fun GameScreen(
                     drawRect(Color(p.color).copy(alpha = alpha), Offset(p.x, p.y), Size(p.size, p.size))
                 }
 
-                // Floating text
-                val floatPaint = android.graphics.Paint().apply {
-                    textSize = 22f
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    isFakeBoldText = true
-                }
+                // Floating text (reuses hoisted floatTextPaint)
                 engine.floatingTexts.forEach { ft ->
-                    floatPaint.color = ft.color.toInt()
-                    floatPaint.alpha = (ft.life * 255f).toInt().coerceIn(0, 255)
-                    drawContext.canvas.nativeCanvas.drawText(ft.text, ft.x, ft.y, floatPaint)
+                    floatTextPaint.color = ft.color.toInt()
+                    floatTextPaint.alpha = (ft.life * 255f).toInt().coerceIn(0, 255)
+                    drawContext.canvas.nativeCanvas.drawText(ft.text, ft.x, ft.y, floatTextPaint)
                 }
             }
 
-            // Atmospheric gritty dusk nightfall vignette around viewport edges
-            val vigR = maxOf(size.width, size.height) * 0.72f
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Transparent,
-                        0.52f to Color(0xFF0A0D09).copy(alpha = 0.18f),
-                        1.0f to Color(0xFF050705).copy(alpha = 0.62f)
-                    ),
-                    center = Offset(size.width / 2f, size.height / 2f),
-                    radius = vigR
-                ),
-                size = size
-            )
+            // Fast zero-allocation edge vignette bars (avoids allocating a full-screen radialGradient shader every frame!)
+            val edgeCol = Color(0xFF050705).copy(alpha = 0.44f)
+            val edgeT = size.height * 0.14f
+            val edgeS = size.width * 0.12f
+            drawRect(edgeCol, Offset.Zero, Size(size.width, edgeT))
+            drawRect(edgeCol, Offset(0f, size.height - edgeT), Size(size.width, edgeT))
+            drawRect(edgeCol.copy(alpha = 0.30f), Offset.Zero, Size(edgeS, size.height))
+            drawRect(edgeCol.copy(alpha = 0.30f), Offset(size.width - edgeS, 0f), Size(edgeS, size.height))
 
-            // Off-screen boss compass arrow
+            // Off-screen boss compass arrow (reuses hoisted arrowPath)
             if (engine.boss.alive) {
                 val dx = engine.boss.x - camX
                 val dy = engine.boss.y - camY
@@ -480,11 +473,14 @@ fun GameScreen(
                     val ax = size.width / 2f + cos(angle) * edgeR
                     val ay = size.height / 2f + sin(angle) * edgeR
                     rotate(degrees = (angle * 180.0 / PI).toFloat(), pivot = Offset(ax, ay)) {
-                        val arrow = Path().apply {
-                            moveTo(ax + 16f, ay); lineTo(ax - 10f, ay - 10f); lineTo(ax - 5f, ay); lineTo(ax - 10f, ay + 10f); close()
-                        }
-                        drawPath(arrow, color = if (engine.boss.isGolden) AmberGold else EpicViolet.copy(alpha = 0.9f))
-                        drawPath(arrow, color = Color.White, style = Stroke(2f))
+                        arrowPath.reset()
+                        arrowPath.moveTo(ax + 16f, ay)
+                        arrowPath.lineTo(ax - 10f, ay - 10f)
+                        arrowPath.lineTo(ax - 5f, ay)
+                        arrowPath.lineTo(ax - 10f, ay + 10f)
+                        arrowPath.close()
+                        drawPath(arrowPath, color = if (engine.boss.isGolden) AmberGold else EpicViolet.copy(alpha = 0.9f))
+                        drawPath(arrowPath, color = Color.White, style = Stroke(2f))
                     }
                 }
             }
@@ -596,7 +592,7 @@ fun GameScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
-                    } else if (hud.bossAlive && (hud.bossDist < 960f || hud.bossHp < hud.bossMaxHp)) {
+                    } else if (hud.showBossBar) {
                         Surface(
                             color = VoidBg.copy(alpha = 0.90f),
                             shape = RoundedCornerShape(8.dp),
@@ -756,7 +752,7 @@ fun GameScreen(
                         )
                     }
                 }
-                if (hud.bossAlive && (hud.bossDist < 960f || hud.bossHp < hud.bossMaxHp)) {
+                if (hud.showBossBar) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         color = VoidBg.copy(alpha = 0.90f),

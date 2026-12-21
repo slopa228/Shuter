@@ -121,7 +121,7 @@ fun DrawScope.drawMapWorldLayer(
     // 2. Dark cobblestone paths, asphalt roads & concrete curbs
     map.roads.forEach { road ->
         if (road.x + road.w < minX || road.x > maxX || road.y + road.h < minY || road.y > maxY) return@forEach
-        drawMapRoad(road, map.id, showMicroDetail)
+        drawMapRoad(road, map.id, showMicroDetail, minX, maxX, minY, maxY, zoom)
     }
 
     // 3. Survival decorations & street props (trees, wrecks, barriers, lanterns)
@@ -152,7 +152,16 @@ fun DrawScope.drawMapWorldLayer(
     }
 }
 
-private fun DrawScope.drawMapRoad(road: MapRoad, mapId: String, showDetail: Boolean) {
+private fun DrawScope.drawMapRoad(
+    road: MapRoad,
+    mapId: String,
+    showDetail: Boolean,
+    minX: Float,
+    maxX: Float,
+    minY: Float,
+    maxY: Float,
+    zoom: Float
+) {
     val roadBase = if (mapId == "ruins" || mapId == "survival_arena") Color(0xFF4A423A) else Color(0xFF33363A)
     val curbCol = Color(0xFF6B7280)
     drawRect(Color.Black.copy(alpha = 0.35f), Offset(road.x - 4f, road.y - 4f), Size(road.w + 8f, road.h + 8f))
@@ -160,18 +169,29 @@ private fun DrawScope.drawMapRoad(road: MapRoad, mapId: String, showDetail: Bool
     drawRect(curbCol.copy(alpha = 0.65f), Offset(road.x, road.y), Size(road.w, road.h), style = Stroke(5f))
 
     if (showDetail && (mapId == "ruins" || mapId == "survival_arena")) {
-        // Gritty cobblestone brick pattern
-        val step = 28f
-        var py = road.y + 4f
-        var rowIdx = 0
-        while (py + 12f < road.y + road.h) {
-            var px = road.x + (if (rowIdx % 2 == 0) 4f else 18f)
-            while (px + 18f < road.x + road.w) {
-                drawRect(Color(0xFF5D5348).copy(alpha = 0.45f), Offset(px, py), Size(20f, 12f))
-                drawRect(Color.Black.copy(alpha = 0.25f), Offset(px, py), Size(20f, 12f), style = Stroke(1.2f))
-                px += step
+        // Viewport-culled gritty cobblestone brick pattern (huge GPU savings!)
+        val stepX = 36f
+        val stepY = 24f
+        val visStartY = max(road.y + 4f, floor((minY - road.y) / stepY) * stepY + road.y + 4f)
+        val visEndY = min(road.y + road.h - 14f, maxY)
+        val drawStroke = zoom >= 0.72f
+        val brickCol = Color(0xFF5D5348).copy(alpha = 0.45f)
+        val borderCol = Color.Black.copy(alpha = 0.22f)
+        var py = visStartY
+        var rowIdx = ((visStartY - road.y) / stepY).toInt()
+        while (py < visEndY) {
+            val rowOff = if (rowIdx % 2 == 0) 4f else 22f
+            val visStartX = max(road.x + rowOff, floor((minX - road.x) / stepX) * stepX + road.x + rowOff)
+            val visEndX = min(road.x + road.w - 22f, maxX)
+            var px = visStartX
+            while (px < visEndX) {
+                drawRect(brickCol, Offset(px, py), Size(26f, 16f))
+                if (drawStroke) {
+                    drawRect(borderCol, Offset(px, py), Size(26f, 16f), style = Stroke(1f))
+                }
+                px += stepX
             }
-            py += 16f
+            py += stepY
             rowIdx++
         }
     } else if (showDetail && road.dashed) {
@@ -209,17 +229,10 @@ private fun DrawScope.drawMapDecor(
             else drawWreckedCar(d.x, d.y, idx)
         }
         DecorKind.TORCH, DecorKind.STREET_LAMP -> {
-            // Warm flickering dusk lantern / streetlamp glow pool
-            val glowR = 115f + pulse * 14f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFD180).copy(alpha = 0.24f), Color(0xFFFFA726).copy(alpha = 0.08f), Color.Transparent),
-                    center = Offset(d.x, d.y),
-                    radius = glowR
-                ),
-                radius = glowR,
-                center = Offset(d.x, d.y)
-            )
+            // Zero-allocation layered warm dusk glow pool (replaces per-frame radialGradient shader)
+            val glowR = 108f + pulse * 12f
+            drawCircle(Color(0xFFFFA726).copy(alpha = 0.08f), radius = glowR, center = Offset(d.x, d.y))
+            drawCircle(Color(0xFFFFD180).copy(alpha = 0.14f), radius = glowR * 0.56f, center = Offset(d.x, d.y))
             drawRect(Color(0xFF14171A), Offset(d.x - 10f, d.y - 10f), Size(20f, 20f))
             drawRect(Color(0xFF4B5563), Offset(d.x - 8f, d.y - 8f), Size(16f, 16f))
             drawCircle(Color(0xFFFFB74D), 6.5f + pulse * 1.2f, Offset(d.x, d.y))
@@ -278,15 +291,8 @@ private fun DrawScope.drawMapDecor(
             drawRect(Color(accentHex).copy(alpha = 0.25f), Offset(d.x - d.w / 2f, d.y - d.h / 2f), Size(d.w, d.h), style = Stroke(2.5f))
         }
         DecorKind.MAGMA_VENT -> {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFF6D00).copy(alpha = 0.42f), Color.Transparent),
-                    center = Offset(d.x, d.y),
-                    radius = d.w * 0.9f
-                ),
-                radius = d.w * 0.9f,
-                center = Offset(d.x, d.y)
-            )
+            drawCircle(Color(0xFFFF6D00).copy(alpha = 0.14f), radius = d.w * 0.88f, center = Offset(d.x, d.y))
+            drawCircle(Color(0xFFFF6D00).copy(alpha = 0.22f), radius = d.w * 0.62f, center = Offset(d.x, d.y))
             drawCircle(Color(0xFF1C1917), d.w * 0.48f, Offset(d.x, d.y))
             drawCircle(Color(0xFFEA580C), d.w * (0.30f + pulse * 0.06f), Offset(d.x, d.y))
             drawCircle(Color(0xFFFDE047), d.w * (0.12f + pulse * 0.04f), Offset(d.x, d.y))

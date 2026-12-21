@@ -82,15 +82,15 @@ data class WorldPing(
 )
 
 data class Bullet(
-    val x: Float,
-    val y: Float,
+    var x: Float,
+    var y: Float,
     val vx: Float,
     val vy: Float,
     val damage: Int,
     val color: Long,
     val fromPlayer: Boolean,
     val radius: Float = 5f,
-    val life: Float = 1.6f,
+    var life: Float = 1.6f,
     val piercing: Boolean = false,
     val frostSlow: Boolean = false,
     val oneShot: Boolean = false,
@@ -621,27 +621,40 @@ class GameEngine(private val callbacks: GameCallbacks) {
         if (trapHitCooldown > 0f) trapHitCooldown = max(0f, trapHitCooldown - dt)
         if (waveBannerTimer > 0f) waveBannerTimer = max(0f, waveBannerTimer - dt)
 
+        // Keep runtime lists strictly bounded for stable 60 FPS on phones
+        if (floatingTexts.size > 24) floatingTexts.subList(0, floatingTexts.size - 24).clear()
+        if (particles.size > 90) particles.subList(0, particles.size - 90).clear()
+        if (bullets.size > 90) bullets.subList(0, bullets.size - 90).clear()
+
         worldPings.forEach { it.life -= dt }
         worldPings.removeAll { it.life <= 0f }
 
         // Update particles & floating texts even when dead
-        particles.forEach { p ->
+        val pIter = particles.iterator()
+        while (pIter.hasNext()) {
+            val p = pIter.next()
             p.x += p.vx * dt
             p.y += p.vy * dt
             p.vx *= 0.92f
             p.vy *= 0.92f
             p.life -= dt
+            if (p.life <= 0f) pIter.remove()
         }
-        particles.removeAll { it.life <= 0f }
 
-        floatingTexts.forEach { ft ->
+        val ftIter = floatingTexts.iterator()
+        while (ftIter.hasNext()) {
+            val ft = ftIter.next()
             ft.y -= 36f * dt
             ft.life -= dt
+            if (ft.life <= 0f) ftIter.remove()
         }
-        floatingTexts.removeAll { it.life <= 0f }
 
-        decals.forEach { d -> d.life -= dt }
-        decals.removeAll { it.life <= 0f }
+        val dIter = decals.iterator()
+        while (dIter.hasNext()) {
+            val d = dIter.next()
+            d.life -= dt
+            if (d.life <= 0f) dIter.remove()
+        }
 
         if (!alive) {
             respawnTimer -= dt
@@ -1184,7 +1197,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
             if (remove) {
                 iter.remove()
             } else {
-                bullets[bullets.indexOf(b)] = b.copy(x = nx, y = ny, life = nextLife)
+                // Zero-allocation in-place update (was O(N^2) bullets.indexOf + copy!)
+                b.x = nx
+                b.y = ny
+                b.life = nextLife
             }
         }
     }
@@ -1259,7 +1275,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     private fun spawnBurst(x: Float, y: Float, color: Long, count: Int) {
-        repeat(count) {
+        val room = (90 - particles.size).coerceAtLeast(0)
+        val n = min(count, room)
+        repeat(n) {
             val a = Random.nextFloat() * 2f * PI.toFloat()
             val sp = Random.nextFloat() * 190f + 50f
             val life = Random.nextFloat() * 0.35f + 0.18f
@@ -1325,6 +1343,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
     ): Pair<Float, Float> {
         val right = wx + ww
         val bottom = wy + wh
+        if (rx + radius <= wx || rx - radius >= right || ry + radius <= wy || ry - radius >= bottom) {
+            return rx to ry
+        }
         val closestX = rx.coerceIn(wx, right)
         val closestY = ry.coerceIn(wy, bottom)
         val dx = rx - closestX

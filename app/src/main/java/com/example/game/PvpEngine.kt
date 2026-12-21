@@ -20,15 +20,15 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 data class PvpBullet(
-    val x: Float,
-    val y: Float,
+    var x: Float,
+    var y: Float,
     val vx: Float,
     val vy: Float,
     val damage: Int,
     val color: Long,
     val fromLocal: Boolean,
     val radius: Float = 5.5f,
-    val life: Float = 1.6f
+    var life: Float = 1.6f
 )
 
 data class PvpOpponent(
@@ -290,20 +290,25 @@ class PvpEngine(
         if (respawnInvuln > 0f) respawnInvuln = max(0f, respawnInvuln - dt)
         if (remoteShotCooldown > 0f) remoteShotCooldown = max(0f, remoteShotCooldown - dt)
 
-        particles.forEach { p ->
+        if (floatingTexts.size > 16) floatingTexts.subList(0, floatingTexts.size - 16).clear()
+        val pIter = particles.iterator()
+        while (pIter.hasNext()) {
+            val p = pIter.next()
             p.x += p.vx * dt
             p.y += p.vy * dt
             p.vx *= 0.90f
             p.vy *= 0.90f
             p.life -= dt
+            if (p.life <= 0f) pIter.remove()
         }
-        particles.removeAll { it.life <= 0f }
 
-        floatingTexts.forEach { ft ->
+        val ftIter = floatingTexts.iterator()
+        while (ftIter.hasNext()) {
+            val ft = ftIter.next()
             ft.y -= 34f * dt
             ft.life -= dt
+            if (ft.life <= 0f) ftIter.remove()
         }
-        floatingTexts.removeAll { it.life <= 0f }
 
         if (matchFinished) return
 
@@ -510,7 +515,9 @@ class PvpEngine(
                 iter.remove()
                 continue
             }
-            bullets[bullets.indexOf(b)] = b.copy(x = nx, y = ny, life = life)
+            b.x = nx
+            b.y = ny
+            b.life = life
         }
     }
 
@@ -588,7 +595,8 @@ class PvpEngine(
     }
 
     private fun spawnBurst(x: Float, y: Float, color: Long, count: Int) {
-        repeat(count) {
+        val n = min(count, (60 - particles.size).coerceAtLeast(0))
+        repeat(n) {
             val a = Random.nextFloat() * 2f * PI.toFloat()
             val sp = Random.nextFloat() * 170f + 45f
             val life = Random.nextFloat() * 0.30f + 0.14f
