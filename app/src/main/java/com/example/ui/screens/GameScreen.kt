@@ -296,6 +296,19 @@ fun GameScreen(
 
                 // Local player
                 if (engine.alive) {
+                    if (engine.godMode) {
+                        drawCircle(
+                            AmberGold.copy(alpha = 0.24f + pulse * 0.14f),
+                            radius = 34f + pulse * 5f,
+                            center = Offset(engine.playerX, engine.playerY)
+                        )
+                        drawCircle(
+                            AmberGold,
+                            radius = 34f + pulse * 5f,
+                            center = Offset(engine.playerX, engine.playerY),
+                            style = Stroke(3.5f)
+                        )
+                    }
                     drawTopDownPlayer(
                         x = engine.playerX,
                         y = engine.playerY,
@@ -406,7 +419,11 @@ fun GameScreen(
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("HP ${hud.hp}/${hud.maxHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
+                            Text(
+                                text = if (engine.godMode) "HP ∞ GOD" else "HP ${hud.hp}/${hud.maxHp}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (engine.godMode) AmberGold else EmeraldHp
+                            )
                             Spacer(modifier = Modifier.weight(1f))
                             Text("Ур.${profile.level}", style = MaterialTheme.typography.labelLarge, color = AmberGold)
                         }

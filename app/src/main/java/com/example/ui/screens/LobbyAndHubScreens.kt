@@ -145,7 +145,12 @@ fun MapsScreen(
                                 )
                             }
                         }
-                        Text("Исследовано: $pct%   •   Сундуков: ${map.chestSpawns.size}   •   Босс: ${map.bossName}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                        Text(
+                            text = "Сложн. ${map.difficulty}  •  Монеты ×${if (map.coinMultiplier % 1f == 0f) map.coinMultiplier.toInt() else map.coinMultiplier}  •  Сундуков: ${map.chestSpawns.size}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = AmberGold
+                        )
+                        Text("Исследовано: $pct%   •   Босс: ${map.bossName} (${map.bossMaxHp} HP)", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
                         LinearProgressIndicator(
                             progress = { pct / 100f },
                             color = accent,
@@ -199,7 +204,11 @@ fun InventoryScreen(
             LoadoutCard(
                 "ОРУЖИЕ",
                 equippedWeapon.name,
-                if (equippedWeapon.oneShot) "Урон ∞ (Ваншот)" else "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}",
+                when {
+                    equippedWeapon.mapWipe -> "Вся карта (Ваншот)"
+                    equippedWeapon.oneShot -> "Урон ∞ (Ваншот)"
+                    else -> "Урон ${equippedWeapon.damage}×${equippedWeapon.pellets}"
+                },
                 equippedWeapon.rarity.color,
                 Modifier.weight(1f)
             )
@@ -237,10 +246,10 @@ fun InventoryScreen(
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (item.itemDefId == "omega_annihilator") {
-                                    Text("Урон: ∞ (Ваншот)", style = MaterialTheme.typography.bodyMedium, color = DangerCrimson)
-                                } else if (item.damage > 0) {
-                                    Text("Урон: ${item.damage}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
+                                when (item.itemDefId) {
+                                    "admin_reaper" -> Text("Урон: ВСЁ НА КАРТЕ", style = MaterialTheme.typography.bodyMedium, color = EpicViolet)
+                                    "omega_annihilator" -> Text("Урон: ∞ (Ваншот)", style = MaterialTheme.typography.bodyMedium, color = DangerCrimson)
+                                    else -> if (item.damage > 0) Text("Урон: ${item.damage}", style = MaterialTheme.typography.bodyMedium, color = AmberGold)
                                 }
                                 if (item.defense > 0) Text("Защита: ${item.defense}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
                                 if (item.bonusHp > 0) Text("+HP: ${item.bonusHp}", style = MaterialTheme.typography.bodyMedium, color = EmeraldHp)
@@ -331,7 +340,7 @@ fun ShopScreen(
             when (tab) {
                 0 -> {
                     item { Text("ОРУЖИЕ", style = MaterialTheme.typography.labelLarge, color = AmberGold) }
-                    items(GameCatalog.weapons.filter { it.price > 0 }) { w ->
+                    items(GameCatalog.weapons.filter { it.price > 0 && !it.adminOnly }) { w ->
                         val owned = w.id in ownedIds
                         ShopItemCard(
                             title = w.name,

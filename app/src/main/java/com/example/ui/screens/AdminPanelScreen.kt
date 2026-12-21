@@ -24,9 +24,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +74,8 @@ import com.example.ui.theme.VoidBg
 @Composable
 fun AdminPanelScreen(
     isAdmin: Boolean,
+    godMode: Boolean,
+    currentUserId: String,
     players: List<PlayerProfile>,
     logs: List<AdminAuditLog>,
     isLoading: Boolean,
@@ -80,7 +85,11 @@ fun AdminPanelScreen(
     onInspect: (PlayerProfile) -> Unit,
     onCloseInspector: () -> Unit,
     onAdjustCoins: (PlayerProfile, Long, String) -> Unit,
-    onToggleBan: (PlayerProfile) -> Unit
+    onToggleBan: (PlayerProfile) -> Unit,
+    onToggleAdminRole: (PlayerProfile, Boolean) -> Unit,
+    onToggleGodMode: () -> Unit,
+    onWipeMap: () -> Unit,
+    onGiveAdminWeapon: () -> Unit
 ) {
     BackHandler { onBack() }
 
@@ -146,7 +155,53 @@ fun AdminPanelScreen(
             AdminStatBox("ОПЕРАЦИЙ", "${logs.size}", EpicViolet, Modifier.weight(1f))
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        // Admin Combat Cheats / Superpowers Card
+        Surface(
+            color = SlateRaised,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .border(1.5.dp, if (godMode) AmberGold else EpicViolet.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("БОЕВЫЕ ПРАВА АДМИНА", style = MaterialTheme.typography.labelLarge, color = AmberGold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = onToggleGodMode,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (godMode) AmberGold else SlateSurface,
+                            contentColor = if (godMode) VoidBg else Color.White
+                        ),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_godmode_button")
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (godMode) "ЩИТ: ВКЛ" else "НЕУЯЗВИМ.", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                    Button(
+                        onClick = onWipeMap,
+                        colors = ButtonDefaults.buttonColors(containerColor = DangerCrimson, contentColor = Color.White),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_wipe_map_button")
+                    ) {
+                        Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("СТЕРЕТЬ КАРТУ", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+                Button(
+                    onClick = onGiveAdminWeapon,
+                    colors = ButtonDefaults.buttonColors(containerColor = EpicViolet, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_give_weapon_button")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("ВЫДАТЬ «ЖНЕЦ КАРТЫ» (УБИВАЕТ ВСЕХ)", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         TabRow(selectedTabIndex = activeTab, containerColor = SlateSurface, contentColor = EpicViolet) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Игроки") })
@@ -199,9 +254,11 @@ fun AdminPanelScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = p.nickname + if (p.banned) " [БАН]" else "",
+                                        text = p.nickname +
+                                            (if (p.role == "admin") " [АДМИН]" else "") +
+                                            (if (p.banned) " [БАН]" else ""),
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (p.banned) DangerCrimson else Color.White
+                                        color = if (p.banned) DangerCrimson else if (p.role == "admin") EpicViolet else Color.White
                                     )
                                     Text("ID: ${p.userId.take(14)}...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                                     Text("Ур.${p.level} • Убийств: ${p.totalKills} • Боссы: ${p.bossKills}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
@@ -297,6 +354,28 @@ fun AdminPanelScreen(
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) {
                             Text("ЗАБРАТЬ -", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    val isOwnerAccount = inspected.privateInfo?.email == "ognenuidrakon@gmail.com"
+                    val canRevoke = target.userId != currentUserId && !isOwnerAccount
+                    if (inspected.isTargetAdmin) {
+                        OutlinedButton(
+                            onClick = { onToggleAdminRole(target, false) },
+                            enabled = canRevoke,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_toggle_role_button")
+                        ) {
+                            Text(
+                                if (canRevoke) "СНЯТЬ ПРАВА АДМИНА" else "ГЛАВНЫЙ АДМИНИСТРАТОР",
+                                color = if (canRevoke) DangerCrimson else AmberGold
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { onToggleAdminRole(target, true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = EpicViolet, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_toggle_role_button")
+                        ) {
+                            Text("СДЕЛАТЬ АДМИНОМ", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     OutlinedButton(

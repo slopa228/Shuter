@@ -107,7 +107,8 @@ class GameCallbacks(
     val onEnemyKilled: (coins: Int, xp: Int, x: Float, y: Float) -> Unit,
     val onBossKilled: (bossName: String, coins: Int, xp: Int, x: Float, y: Float) -> Unit,
     val onChestOpened: (LootResult) -> Unit,
-    val onPlayerShot: (x: Float, y: Float, angle: Float, weaponId: String) -> Unit
+    val onPlayerShot: (x: Float, y: Float, angle: Float, weaponId: String) -> Unit,
+    val onMapWiped: (coins: Int, xp: Int, kills: Int, bossKilled: Boolean, bossName: String, bx: Float, by: Float) -> Unit = { _, _, _, _, _, _, _ -> }
 )
 
 class GameEngine(private val callbacks: GameCallbacks) {
@@ -137,6 +138,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
     var sessionKills = 0
     var nearbyChestId: String? = null
     var lastWeaponId = "rusty_pistol"
+    var godMode = false
     var frameTick = 0L
 
     // World entities
@@ -306,21 +308,83 @@ class GameEngine(private val callbacks: GameCallbacks) {
         return cid
     }
 
+    fun wipeAllOnMap(): Int {
+        val enemyList = enemies.toList()
+        var totalCoins = 0
+        var totalXp = 0
+        var killed = 0
+        enemyList.forEach { e ->
+            spawnBurst(e.x, e.y, 0xFFD946EFL, 14)
+            floatingTexts.add(FloatingText(e.x, e.y - 18f, "СТЁРТО!", 0xFFD946EFL))
+            totalCoins += enemyCoinReward(e.kind)
+            totalXp += 25 + mapDef.difficulty * 10
+            killed++
+        }
+        enemies.clear()
+
+        var bossKilled = false
+        val bx = boss.x
+        val by = boss.y
+        if (boss.alive) {
+            boss.hp = 0
+            boss.alive = false
+            boss.phase = 3
+            boss.dirtySync = true
+            bossKilled = true
+            killed += 1
+            spawnBurst(bx, by, 0xFFD946EFL, 44)
+            floatingTexts.add(FloatingText(bx, by - 52f, "КАРТА ЗАЧИЩЕНА!", 0xFFFFB800L, 1.8f))
+            totalCoins += bossCoinReward()
+            totalXp += 200 + mapDef.difficulty * 60
+        }
+        sessionKills += killed
+        screenShake = 16f
+        spawnBurst(playerX, playerY, 0xFFD946EFL, 28)
+        if (killed > 0) {
+            callbacks.onMapWiped(
+                totalCoins.coerceAtMost(5000),
+                totalXp,
+                killed,
+                bossKilled,
+                mapDef.bossName,
+                bx,
+                by
+            )
+        }
+        return killed
+    }
+
+    private fun enemyCoinReward(kind: EnemyKind): Int {
+        val base = when (kind) {
+            EnemyKind.TANK -> 42 + mapDef.difficulty * 12
+            EnemyKind.GUNNER -> 28 + mapDef.difficulty * 8
+            EnemyKind.MINION -> 14 + mapDef.difficulty * 4
+            EnemyKind.RUSHER -> 20 + mapDef.difficulty * 6
+        }
+        return (base * mapDef.coinMultiplier).toInt().coerceIn(10, 900)
+    }
+
+    private fun bossCoinReward(): Int {
+        val base = 240 + mapDef.difficulty * 95
+        return (base * mapDef.coinMultiplier).toInt().coerceIn(200, 4800)
+    }
+
     private fun rollChestLoot(chest: RoomChest): LootResult {
-        val coinBase = when (chest.tier) {
+        val mult = mapDef.coinMultiplier
+        val coinBase = (when (chest.tier) {
             "GOLD" -> Random.nextInt(140, 260)
             "SILVER" -> Random.nextInt(70, 145)
             else -> Random.nextInt(35, 85)
-        }
+        } * mult).toInt().coerceIn(30, 2500)
         val xp = when (chest.tier) {
-            "GOLD" -> 90
-            "SILVER" -> 50
-            else -> 25
+            "GOLD" -> 90 + mapDef.difficulty * 25
+            "SILVER" -> 50 + mapDef.difficulty * 15
+            else -> 25 + mapDef.difficulty * 8
         }
         val roll = Random.nextInt(100)
         return when {
             chest.tier == "GOLD" && roll < 55 -> {
-                val w = GameCatalog.weapons.filter { it.price >= 480 && !it.oneShot }.random()
+                val w = GameCatalog.weapons.filter { it.price >= 480 && !it.oneShot && !it.adminOnly }.random()
                 LootResult(chest.docId, coinBase, xp, w.id, w.name, "WEAPON", w.rarity.name, itemDamage = w.damage, summary = "+${w.name} +${coinBase}🪙")
             }
             chest.tier == "GOLD" && roll < 88 -> {
@@ -328,7 +392,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                 LootResult(chest.docId, coinBase, xp, a.id, a.name, "ARMOR", a.rarity.name, itemDefense = a.defense, itemBonusHp = a.bonusHp, summary = "+${a.name} +${coinBase}🪙")
             }
             chest.tier == "SILVER" && roll < 40 -> {
-                val w = GameCatalog.weapons.filter { it.price in 300..900 && !it.oneShot }.random()
+                val w = GameCatalog.weapons.filter { it.price in 300..900 && !it.oneShot && !it.adminOnly }.random()
                 LootResult(chest.docId, coinBase, xp, w.id, w.name, "WEAPON", w.rarity.name, itemDamage = w.damage, summary = "+${w.name} +${coinBase}🪙")
             }
             roll < 80 -> {
@@ -415,6 +479,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
         if (isFiring && reloadTimer <= 0f && fireCooldown <= 0f) {
             if (ammoInMag <= 0) {
                 reloadTimer = weapon.reloadSec
+            } else if (weapon.mapWipe) {
+                wipeAllOnMap()
+                ammoInMag--
+                fireCooldown = weapon.fireCooldownSec
+                muzzleFlash = 0.2f
+                if (ammoInMag == 0) reloadTimer = weapon.reloadSec
+                if (shotEventThrottle <= 0f) {
+                    shotEventThrottle = 0.45f
+                    callbacks.onPlayerShot(playerX, playerY, aimAngle, weapon.id)
+                }
             } else {
                 val targetAngle = findAutoAimAngle(aimAngle)
                 aimAngle = targetAngle
@@ -559,14 +633,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
             enemies.remove(e)
             sessionKills++
             spawnBurst(e.x, e.y, 0xFFFF3B5CL, 14)
-            val coinGain = when (e.kind) {
-                EnemyKind.TANK -> 42 + mapDef.difficulty * 8
-                EnemyKind.GUNNER -> 28 + mapDef.difficulty * 6
-                EnemyKind.MINION -> 14
-                EnemyKind.RUSHER -> 20 + mapDef.difficulty * 5
-            }
+            val coinGain = enemyCoinReward(e.kind)
             floatingTexts.add(FloatingText(e.x, e.y - 16f, "+${coinGain}🪙", 0xFFFFB800L))
-            callbacks.onEnemyKilled(coinGain, 25 + mapDef.difficulty * 8, e.x, e.y)
+            callbacks.onEnemyKilled(coinGain, 25 + mapDef.difficulty * 10, e.x, e.y)
         }
     }
 
@@ -721,9 +790,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
                         sessionKills += 3
                         screenShake = 14f
                         spawnBurst(boss.x, boss.y, 0xFFFF6D00L, 38)
-                        val rewardCoins = 220 + mapDef.difficulty * 80
+                        val rewardCoins = bossCoinReward()
                         floatingTexts.add(FloatingText(boss.x, boss.y - 52f, "БОСС ПОВЕРЖЕН! +${rewardCoins}🪙", 0xFFFFB800L, 1.8f))
-                        callbacks.onBossKilled(mapDef.bossName, rewardCoins.coerceAtMost(500), 180, boss.x, boss.y)
+                        callbacks.onBossKilled(mapDef.bossName, rewardCoins, 180 + mapDef.difficulty * 60, boss.x, boss.y)
                     }
                     if (!b.piercing) remove = true
                 }
@@ -743,7 +812,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     private fun applyDamageToPlayer(rawDamage: Int, profile: PlayerProfile) {
-        if (!alive) return
+        if (!alive || godMode) return
         val reduction = (profile.defenseRating / (profile.defenseRating + 60f)).coerceIn(0f, 0.72f)
         val reduced = (rawDamage * (1f - reduction)).toInt().coerceAtLeast(2)
         val armorAbsorb = if (armor > 0) min(armor, (reduced * 0.65f).toInt().coerceAtLeast(1)) else 0
@@ -778,11 +847,12 @@ class GameEngine(private val callbacks: GameCallbacks) {
                 else -> EnemyKind.TANK
             }
             val diff = mapDef.difficulty
+            val hpScale = if (diff >= 4) 1f + (diff - 3) * 0.45f else 1f
             val (hpVal, spd, dmg, rad) = when (kind) {
-                EnemyKind.RUSHER -> Quad(55 + diff * 22, 138f + diff * 12f, 12 + diff * 3, 16f)
-                EnemyKind.GUNNER -> Quad(48 + diff * 18, 98f + diff * 8f, 11 + diff * 3, 16f)
-                EnemyKind.TANK -> Quad(130 + diff * 45, 72f + diff * 6f, 20 + diff * 4, 22f)
-                EnemyKind.MINION -> Quad(35 + diff * 10, 155f, 9 + diff * 2, 13f)
+                EnemyKind.RUSHER -> Quad(((55 + diff * 26) * hpScale).toInt(), 138f + diff * 13f, 12 + diff * 5, 16f)
+                EnemyKind.GUNNER -> Quad(((48 + diff * 22) * hpScale).toInt(), 98f + diff * 9f, 11 + diff * 4, 16f)
+                EnemyKind.TANK -> Quad(((130 + diff * 55) * hpScale).toInt(), 72f + diff * 7f, 20 + diff * 6, 22f)
+                EnemyKind.MINION -> Quad(((35 + diff * 14) * hpScale).toInt(), 155f + diff * 6f, 9 + diff * 3, 13f)
             }
             enemies.add(GameEnemy(nextEnemyId++, kind, sx, sy, hpVal, hpVal, spd, dmg, rad))
         }

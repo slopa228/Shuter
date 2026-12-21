@@ -27,6 +27,8 @@ data class WeaponDef(
     val piercing: Boolean = false,
     val frostSlow: Boolean = false,
     val oneShot: Boolean = false,
+    val mapWipe: Boolean = false,
+    val adminOnly: Boolean = false,
     val description: String
 )
 
@@ -114,6 +116,7 @@ data class GameMapDef(
     val bossName: String,
     val bossMaxHp: Int,
     val difficulty: Int,
+    val coinMultiplier: Float = 1f,
     val walls: List<WallRect>,
     val chestSpawns: List<ChestSpawn>,
     val roads: List<MapRoad> = emptyList(),
@@ -173,6 +176,13 @@ object GameCatalog {
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1600f, bulletColor = 0xFFFF1744L,
             price = 1_000_000, piercing = true, oneShot = true,
             description = "Мифическое супероружие. Уничтожает любого врага и босса с одного выстрела."
+        ),
+        WeaponDef(
+            id = "admin_reaper", name = "Жнец Карты [АДМИН]", rarity = ItemRarity.LEGENDARY,
+            damage = 500, magSize = 20, reloadSec = 0.6f, fireCooldownSec = 0.35f,
+            spreadDeg = 0f, pellets = 1, bulletSpeed = 1800f, bulletColor = 0xFFD946EFL,
+            price = 0, piercing = true, oneShot = true, mapWipe = true, adminOnly = true,
+            description = "Эксклюзивное оружие администратора: каждый выстрел стирает всех врагов и босса на карте."
         )
     )
 
@@ -226,7 +236,10 @@ object GameCatalog {
     val maps = listOf(
         buildRuinsMap(),
         buildCyberCityMap(),
-        buildLavaCoreMap()
+        buildLavaCoreMap(),
+        ExtraMaps.buildFrozenCitadelMap(),
+        ExtraMaps.buildVoidStationMap(),
+        ExtraMaps.buildShadowAbyssMap()
     )
 
     fun mapById(id: String): GameMapDef = maps.firstOrNull { it.id == id } ?: maps.first()
@@ -415,6 +428,7 @@ object GameCatalog {
             bossName = "Меха-Дрон Омега",
             bossMaxHp = 2000,
             difficulty = 2,
+            coinMultiplier = 1.4f,
             playerSpawnX = 420f,
             playerSpawnY = 420f,
             bossSpawnX = 2220f,
@@ -528,6 +542,7 @@ object GameCatalog {
             bossName = "Огненный Титан",
             bossMaxHp = 2800,
             difficulty = 3,
+            coinMultiplier = 1.9f,
             playerSpawnX = 1400f,
             playerSpawnY = 2480f,
             bossSpawnX = 1400f,

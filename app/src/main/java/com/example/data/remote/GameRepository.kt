@@ -405,7 +405,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         chestsDelta: Int = 0
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val boundedCoins = coinDelta.coerceIn(0, 500)
+        val boundedCoins = coinDelta.coerceIn(0, 5000)
         val newXp = profile.xp + xpDelta
         val newLevel = (1L + newXp / 200L).coerceAtMost(999L)
         return try {
@@ -682,7 +682,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "x" to x.toDouble().coerceIn(0.0, 4000.0),
                     "y" to y.toDouble().coerceIn(0.0, 4000.0),
-                    "hp" to hp.coerceIn(0, 10000).toLong(),
+                    "hp" to hp.coerceIn(0, 25000).toLong(),
                     "phase" to phase.coerceIn(1, 3).toLong(),
                     "ability" to ability,
                     "alive" to alive,
@@ -840,6 +840,93 @@ class GameRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "players/${target.userId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminIsUserAdmin(targetUserId: String): Boolean {
+        return try {
+            db.collection("admins").document(targetUserId).get().await().exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun adminSetAdminRole(target: PlayerProfile, makeAdmin: Boolean): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        return try {
+            val batch = db.batch()
+            val adminRef = db.collection("admins").document(target.userId)
+            val playerRef = db.collection("players").document(target.userId)
+            if (makeAdmin) {
+                batch.set(
+                    adminRef,
+                    mapOf(
+                        "grantedBy" to adminUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.delete(adminRef)
+            }
+            batch.update(
+                playerRef,
+                mapOf(
+                    "role" to if (makeAdmin) "admin" else "player",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "admins/${target.userId}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun grantAdminWeapon(currentInventory: List<InventoryItem>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        if (!checkAdminAccess()) return Result.failure(SecurityException("Только для администратора"))
+        val w = GameCatalog.weaponById("admin_reaper")
+        return try {
+            val existing = currentInventory.firstOrNull { it.itemDefId == w.id }
+            if (existing == null) {
+                addInventoryItem(
+                    itemDefId = w.id,
+                    name = w.name,
+                    category = "WEAPON",
+                    rarity = w.rarity.name,
+                    damage = w.damage,
+                    defense = 0,
+                    bonusHp = 0,
+                    quantity = 1,
+                    equipped = false
+                )
+            }
+            val col = db.collection("players").document(uid).collection("inventory")
+            val snap = col.whereEqualTo("itemDefId", w.id).get().await()
+            val doc = snap.documents.firstOrNull()
+            val batch = db.batch()
+            currentInventory.filter { it.category == "WEAPON" && it.equipped && it.docId != doc?.id }.forEach {
+                batch.update(col.document(it.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            if (doc != null) {
+                batch.update(doc.reference, mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            batch.update(
+                db.collection("players").document(uid),
+                mapOf("equippedWeaponId" to w.id, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "players/$uid/inventory")
             Result.failure(e)
         }
     }

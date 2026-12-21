@@ -112,6 +112,7 @@ private fun AuthenticatedGameHost(
     val roomBoss by viewModel.roomBossState.collectAsStateWithLifecycle()
     val roomEvents by viewModel.roomEventsState.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val godMode by viewModel.godMode.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
     val explorationMap by viewModel.explorationMap.collectAsStateWithLifecycle()
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
@@ -211,6 +212,8 @@ private fun AuthenticatedGameHost(
                 )
                 AppScreen.ADMIN -> AdminPanelScreen(
                     isAdmin = isAdmin,
+                    godMode = godMode,
+                    currentUserId = currentUserId,
                     players = adminPlayers,
                     logs = adminLogs,
                     isLoading = adminLoading,
@@ -220,7 +223,11 @@ private fun AuthenticatedGameHost(
                     onInspect = { viewModel.inspectPlayer(it) },
                     onCloseInspector = { viewModel.closeInspector() },
                     onAdjustCoins = { target, delta, reason -> viewModel.adminChangeCoins(target, delta, reason) },
-                    onToggleBan = { viewModel.adminToggleBan(it) }
+                    onToggleBan = { viewModel.adminToggleBan(it) },
+                    onToggleAdminRole = { target, makeAdmin -> viewModel.adminToggleAdminRole(target, makeAdmin) },
+                    onToggleGodMode = { viewModel.toggleGodMode() },
+                    onWipeMap = { viewModel.adminWipeMap() },
+                    onGiveAdminWeapon = { viewModel.adminGiveMapWipeWeapon() }
                 )
             }
         }

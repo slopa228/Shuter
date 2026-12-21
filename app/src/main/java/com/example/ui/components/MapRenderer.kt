@@ -83,6 +83,32 @@ fun DrawScope.drawMapWorldLayer(
                             drawRect(Color(0xFFFBBF24).copy(alpha = 0.14f + pulse * 0.10f), Offset(tx + 18f + (hash % 32), ty + 20f), Size(8f, 2.5f))
                         }
                     }
+                    "frozen_citadel" -> {
+                        // Glinting ice facets & snow specks
+                        drawRect(Color(0xFFBAE6FD).copy(alpha = 0.12f), Offset(tx, ty), Size(tile, 1.5f))
+                        if (hash % 4 == 0) {
+                            drawRect(Color(0xFFE0F2FE).copy(alpha = 0.20f + pulse * 0.08f), Offset(tx + 12f + (hash % 38), ty + 14f), Size(18f, 5f))
+                        }
+                        if (hash % 7 == 0) {
+                            drawRect(Color(0xFF38BDF8).copy(alpha = 0.22f), Offset(tx + 44f, ty + 52f), Size(8f, 8f))
+                        }
+                    }
+                    "void_station" -> {
+                        // Dark titanium panels with violet/cyan micro-conduits
+                        drawRect(Color(0xFFA855F7).copy(alpha = 0.09f), Offset(tx, ty), Size(tile, 1.5f))
+                        drawRect(Color(0xFFA855F7).copy(alpha = 0.09f), Offset(tx, ty), Size(1.5f, tile))
+                        if (hash % 6 == 0) {
+                            drawRect(Color(0xFFD946EF).copy(alpha = 0.18f + pulse * 0.12f), Offset(tx + 32f, ty + 32f), Size(10f, 10f))
+                        }
+                    }
+                    "shadow_abyss" -> {
+                        // Obsidian fractures glowing with crimson-violet void energy
+                        drawRect(Color.Black.copy(alpha = 0.28f), Offset(tx, ty), Size(tile, 2f))
+                        if (hash % 5 == 0) {
+                            drawRect(Color(0xFFFF1744).copy(alpha = 0.16f + pulse * 0.12f), Offset(tx + 12f + (hash % 34), ty + 28f), Size(22f, 3.5f))
+                            drawRect(Color(0xFFA855F7).copy(alpha = 0.16f + pulse * 0.10f), Offset(tx + 28f, ty + 12f), Size(3.5f, 20f))
+                        }
+                    }
                 }
             }
         }
@@ -300,8 +326,22 @@ private fun DrawScope.drawDetailedWall(
         2 -> { // Tactical crate / cargo container
             drawRect(Color.Black.copy(alpha = 0.45f), Offset(w.x + 6f, w.y + 8f), Size(w.w, w.h))
             drawRect(Color(0xFF0B101A), Offset(w.x - 3f, w.y - 3f), Size(w.w + 6f, w.h + 6f))
-            val bodyCol = if (map.id == "cyber_city") Color(0xFF1D4ED8) else if (map.id == "lava_core") Color(0xFF57534E) else Color(0xFF78350F)
-            val topCol = if (map.id == "cyber_city") Color(0xFF38BDF8) else if (map.id == "lava_core") Color(0xFFF97316) else Color(0xFFB45309)
+            val bodyCol = when (map.id) {
+                "cyber_city" -> Color(0xFF1D4ED8)
+                "lava_core" -> Color(0xFF57534E)
+                "frozen_citadel" -> Color(0xFF0369A1)
+                "void_station" -> Color(0xFF4C1D95)
+                "shadow_abyss" -> Color(0xFF4A044E)
+                else -> Color(0xFF78350F)
+            }
+            val topCol = when (map.id) {
+                "cyber_city" -> Color(0xFF38BDF8)
+                "lava_core" -> Color(0xFFF97316)
+                "frozen_citadel" -> Color(0xFFBAE6FD)
+                "void_station" -> Color(0xFFD946EF)
+                "shadow_abyss" -> Color(0xFFFF1744)
+                else -> Color(0xFFB45309)
+            }
             drawRect(bodyCol, Offset(w.x, w.y), Size(w.w, w.h))
             drawRect(topCol, Offset(w.x + 6f, w.y + 6f), Size(w.w - 12f, w.h - 12f))
             if (showDetail) {
@@ -327,6 +367,19 @@ private fun DrawScope.drawDetailedWall(
                     "lava_core" -> {
                         // Glowing molten fissure core inside obsidian pillar
                         drawRect(Color(0xFFFF6D00).copy(alpha = 0.7f + pulse * 0.25f), Offset(w.x + w.w / 2f - 8f, w.y + 24f), Size(16f, w.h - 42f))
+                    }
+                    "frozen_citadel" -> {
+                        // Shimmering ice crystal facet
+                        drawRect(Color(0xFFBAE6FD).copy(alpha = 0.55f + pulse * 0.30f), Offset(w.x + 18f, w.y + 26f), Size(w.w - 36f, w.h - 44f))
+                    }
+                    "void_station" -> {
+                        // Warp reactor LED bars
+                        drawRect(Color(0xFFD946EF).copy(alpha = 0.55f + pulse * 0.40f), Offset(w.x + 16f, w.y + 28f), Size(w.w - 32f, 9f))
+                        drawRect(Color(0xFF00E5FF).copy(alpha = 0.55f + (1f - pulse) * 0.35f), Offset(w.x + 16f, w.y + 48f), Size(w.w - 32f, 9f))
+                    }
+                    "shadow_abyss" -> {
+                        // Pulsing crimson-violet core
+                        drawRect(Color(0xFFFF1744).copy(alpha = 0.72f + pulse * 0.25f), Offset(w.x + w.w / 2f - 10f, w.y + 24f), Size(20f, w.h - 44f))
                     }
                     else -> {
                         // Carved temple stone inset

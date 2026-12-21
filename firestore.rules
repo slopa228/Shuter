@@ -23,7 +23,7 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function isValidMapId(mapId) {
-      return mapId in ['ruins', 'cyber_city', 'lava_core'];
+      return mapId in ['ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss'];
     }
     function isValidHex(color) {
       return color is string && color.size() >= 4 && color.size() <= 9 && color.matches('^#[0-9a-fA-F]{3,8}$');
@@ -126,8 +126,8 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 48 &&
         data.x is number && data.x >= 0 && data.x <= 4000 &&
         data.y is number && data.y >= 0 && data.y <= 4000 &&
-        data.hp is int && data.hp >= 0 && data.hp <= 10000 &&
-        data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 10000 &&
+        data.hp is int && data.hp >= 0 && data.hp <= 25000 &&
+        data.maxHp is int && data.maxHp >= 1 && data.maxHp <= 25000 &&
         data.phase is int && data.phase >= 1 && data.phase <= 3 &&
         data.ability in ['IDLE', 'CHARGE', 'BARRAGE', 'NOVA', 'SUMMON'] &&
         data.alive is bool &&
@@ -232,8 +232,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'skinColor', 'hairStyle', 'hairColor', 'outfitColor', 'updatedAt']) ||
             // Action: Equip/swap weapon or armor
             incoming().diff(existing()).affectedKeys().hasOnly(['equippedWeaponId', 'equippedArmorId', 'updatedAt']) ||
-            // Action: Gameplay reward / shop purchase / stat upgrade (bounded +500 max gain per update)
-            (incoming().coins <= existing().coins + 500 &&
+            // Action: Gameplay reward / shop purchase / stat upgrade (bounded +5000 max gain per update)
+            (incoming().coins <= existing().coins + 5000 &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'coins', 'level', 'xp', 'hpUpgrade', 'speedUpgrade', 'damageUpgrade', 'defenseUpgrade',
                 'equippedWeaponId', 'equippedArmorId', 'totalKills', 'bossKills', 'chestsOpened', 'updatedAt'

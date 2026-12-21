@@ -38,7 +38,8 @@ enum class AppScreen {
 data class AdminPlayerDetails(
     val profile: PlayerProfile,
     val privateInfo: PlayerPrivateInfo?,
-    val inventory: List<InventoryItem>
+    val inventory: List<InventoryItem>,
+    val isTargetAdmin: Boolean = false
 )
 
 class GameViewModel(
@@ -55,6 +56,9 @@ class GameViewModel(
 
     private val _isAdmin = MutableStateFlow(false)
     val isAdmin: StateFlow<Boolean> = _isAdmin.asStateFlow()
+
+    private val _godMode = MutableStateFlow(false)
+    val godMode: StateFlow<Boolean> = _godMode.asStateFlow()
 
     private val _isInitializing = MutableStateFlow(true)
     val isInitializing: StateFlow<Boolean> = _isInitializing.asStateFlow()
@@ -178,6 +182,26 @@ class GameViewModel(
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.postRoomEvent(_selectedMapId.value, p.nickname, "SHOT", x, y, angle, weaponId, "")
+                }
+            },
+            onMapWiped = { coins, xp, kills, bossKilled, bossName, bx, by ->
+                val p = profileState.value ?: return@GameCallbacks
+                viewModelScope.launch {
+                    repository.grantGameplayReward(
+                        p,
+                        coinDelta = coins,
+                        xpDelta = xp,
+                        killsDelta = kills,
+                        bossKillsDelta = if (bossKilled) 1 else 0
+                    )
+                    if (bossKilled) {
+                        repository.syncBossState(_selectedMapId.value, bx, by, 0, 3, "IDLE", false)
+                        repository.postRoomEvent(
+                            _selectedMapId.value, p.nickname, "BOSS_KILL", bx, by, 0f,
+                            p.equippedWeaponId, "${p.nickname} стёр карту и босса «$bossName»! +${coins}🪙"
+                        )
+                    }
+                    showMessage("КАРТА ЗАЧИЩЕНА: $kills целей • +${coins}🪙")
                 }
             }
         )
@@ -418,7 +442,9 @@ class GameViewModel(
         viewModelScope.launch {
             val priv = repository.adminFetchPrivateInfo(player.userId)
             val inv = repository.adminFetchPlayerInventory(player.userId)
-            _inspectedPlayer.value = AdminPlayerDetails(player, priv, inv)
+            val isAdm = repository.adminIsUserAdmin(player.userId) ||
+                priv?.email == GameRepository.BOOTSTRAP_ADMIN_EMAIL
+            _inspectedPlayer.value = AdminPlayerDetails(player, priv, inv, isAdm)
         }
     }
 
@@ -454,6 +480,64 @@ class GameViewModel(
                 refreshAdminData()
             } else {
                 showMessage("Ошибка изменения статуса")
+            }
+        }
+    }
+
+    fun adminToggleAdminRole(target: PlayerProfile, makeAdmin: Boolean) {
+        viewModelScope.launch {
+            if (!makeAdmin && target.userId == currentUserId) {
+                showMessage("Нельзя снять права админа с самого себя")
+                return@launch
+            }
+            val res = repository.adminSetAdminRole(target, makeAdmin)
+            if (res.isSuccess) {
+                showMessage(
+                    if (makeAdmin) "${target.nickname} теперь администратор!"
+                    else "Права админа сняты с ${target.nickname}"
+                )
+                _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                    it.copy(
+                        profile = it.profile.copy(role = if (makeAdmin) "admin" else "player"),
+                        isTargetAdmin = makeAdmin
+                    )
+                }
+                refreshAdminData()
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка выдачи прав админа")
+            }
+        }
+    }
+
+    fun toggleGodMode() {
+        if (!_isAdmin.value) return
+        val next = !_godMode.value
+        _godMode.value = next
+        gameEngine.godMode = next
+        if (next) {
+            gameEngine.hp = gameEngine.maxHp
+            gameEngine.armor = gameEngine.maxArmor
+            gameEngine.alive = true
+        }
+        showMessage(if (next) "Неуязвимость ВКЛЮЧЕНА" else "Неуязвимость ВЫКЛЮЧЕНА")
+    }
+
+    fun adminWipeMap() {
+        if (!_isAdmin.value) return
+        val count = gameEngine.wipeAllOnMap()
+        if (count == 0) {
+            showMessage("На карте сейчас нет живых врагов")
+        }
+    }
+
+    fun adminGiveMapWipeWeapon() {
+        if (!_isAdmin.value) return
+        viewModelScope.launch {
+            val res = repository.grantAdminWeapon(inventoryState.value)
+            if (res.isSuccess) {
+                showMessage("Выдано и экипировано: Жнец Карты [АДМИН]")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка выдачи оружия")
             }
         }
     }
