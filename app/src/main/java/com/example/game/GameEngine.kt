@@ -993,15 +993,58 @@ class GameEngine(private val callbacks: GameCallbacks) {
             val spd = e.speed * if (e.slowTimer > 0f) 0.5f else 1f
             if (e.aggroed) {
                 e.angle = atan2(playerY - e.y, playerX - e.x)
-                val idealDist = if (e.kind == EnemyKind.GUNNER) 210f else 28f
-                if (dist > idealDist) {
+                if (e.kind == EnemyKind.GUNNER) {
+                    val minDist = 220f
+                    val maxDist = 300f
+                    val strafeSign = if ((e.id.hashCode() and 1) == 0) 1f else -1f
+                    val perpX = -sin(e.angle) * strafeSign
+                    val perpY = cos(e.angle) * strafeSign
+                    val targetMove = when {
+                        dist > maxDist -> {
+                            resolveCircleWalls(
+                                e.x + cos(e.angle) * spd * dt,
+                                e.y + sin(e.angle) * spd * dt,
+                                e.radius
+                            )
+                        }
+                        dist < minDist -> {
+                            // Back away from the player; if blocked by a wall, slide laterally to keep kiting
+                            val backSpeed = spd * 0.92f * dt
+                            val retreated = resolveCircleWalls(
+                                e.x - cos(e.angle) * backSpeed,
+                                e.y - sin(e.angle) * backSpeed,
+                                e.radius
+                            )
+                            val movedDist = hypot(retreated.first - e.x, retreated.second - e.y)
+                            if (movedDist < backSpeed * 0.35f) {
+                                resolveCircleWalls(
+                                    e.x + perpX * spd * 0.8f * dt,
+                                    e.y + perpY * spd * 0.8f * dt,
+                                    e.radius
+                                )
+                            } else {
+                                retreated
+                            }
+                        }
+                        else -> {
+                            // Gentle lateral strafe inside comfort zone
+                            resolveCircleWalls(
+                                e.x + perpX * spd * 0.38f * dt,
+                                e.y + perpY * spd * 0.38f * dt,
+                                e.radius
+                            )
+                        }
+                    }
+                    e.x = targetMove.first
+                    e.y = targetMove.second
+                } else if (dist > 28f) {
                     val mx = cos(e.angle) * spd * dt
                     val my = sin(e.angle) * spd * dt
                     val next = resolveCircleWalls(e.x + mx, e.y + my, e.radius)
                     e.x = next.first
                     e.y = next.second
                 }
-                if (e.kind == EnemyKind.GUNNER && dist < 410f) {
+                if (e.kind == EnemyKind.GUNNER && dist < 440f) {
                     e.fireCooldown -= dt
                     if (e.fireCooldown <= 0f) {
                         e.fireCooldown = 1.65f
