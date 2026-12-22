@@ -96,177 +96,70 @@ fun PixelWeaponIcon(
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
-        val px = minOf(size.width / 22f, size.height / 12f)
-        val ox = (size.width - px * 22f) / 2f
-        val oy = (size.height - px * 12f) / 2f
-        fun b(x: Float, y: Float, w: Float, h: Float, c: Color) {
-            drawRect(c, Offset(ox + x * px, oy + y * px), Size(w * px, h * px))
-        }
-        val outline = Color(0xFF0D0F10)
-        val steel = Color(0xFF52585E)
-        val darkSteel = Color(0xFF282C30)
-        val lightSteel = Color(0xFF9CA3AF)
-        val wood = Color(0xFF7C4A22)
-        val woodDark = Color(0xFF4E2D12)
-        val brass = Color(0xFFE5A93B)
+        val tex = EntityTextures.weaponIconTex(weaponId)
+        val scale = minOf(size.width / tex.width, size.height / tex.height)
+        val dw = (tex.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = (tex.height * scale).roundToInt().coerceAtLeast(1)
+        val ox = ((size.width - dw) / 2f).roundToInt()
+        val oy = ((size.height - dh) / 2f).roundToInt()
+        drawImage(
+            image = tex,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.None
+        )
+    }
+}
 
-        when (weaponId) {
-            "rusty_pistol" -> {
-                // Colt 1911 pistol
-                b(6f, 3f, 10f, 4f, outline)
-                b(6.5f, 3.5f, 9f, 2.8f, steel)
-                b(7f, 3.7f, 6f, 1.0f, lightSteel)
-                b(6f, 6.5f, 3.8f, 4.5f, outline)
-                b(6.6f, 6.8f, 2.6f, 3.6f, wood)
-                b(15.5f, 4.1f, 1.6f, 1.6f, darkSteel)
-            }
-            "smg_viper" -> {
-                // Boxy Uzi SMG w/ extended mag
-                b(3f, 3.5f, 13f, 4.5f, outline)
-                b(3.6f, 4.1f, 11.8f, 3.2f, darkSteel)
-                b(4.5f, 4.3f, 8f, 1.2f, steel)
-                b(8.2f, 7.5f, 3.0f, 4.2f, outline)
-                b(8.8f, 7.8f, 1.8f, 3.4f, steel)
-                b(5.0f, 7.5f, 2.6f, 3.0f, darkSteel)
-                b(16f, 4.8f, 3.4f, 1.8f, steel)
-            }
-            "shotgun_boom" -> {
-                // Wooden-stock pump shotgun
-                b(1f, 4.8f, 5.5f, 4.4f, outline)
-                b(1.5f, 5.3f, 4.5f, 3.2f, wood)
-                b(6f, 3.5f, 14.5f, 3.6f, outline)
-                b(6.5f, 4.0f, 13.5f, 1.6f, lightSteel)
-                b(6.5f, 5.6f, 11.5f, 1.1f, darkSteel)
-                b(11.5f, 6.4f, 5.0f, 2.1f, woodDark)
-                b(12.0f, 6.7f, 4.0f, 1.3f, wood)
-            }
-            "plasma_rifle" -> {
-                // Iconic wooden-stock AK-47 with curved mag
-                b(0.5f, 4.8f, 5.5f, 4.2f, outline)
-                b(1.0f, 5.3f, 4.5f, 3.0f, wood)
-                b(5.5f, 3.4f, 10.5f, 3.8f, outline)
-                b(6.0f, 3.9f, 9.5f, 2.6f, darkSteel)
-                b(11.8f, 4.0f, 4.0f, 2.4f, wood)
-                b(16f, 4.2f, 5.2f, 1.7f, steel)
-                b(19.5f, 2.8f, 1.1f, 1.8f, darkSteel)
-                b(10.0f, 7.0f, 3.0f, 4.4f, outline)
-                b(10.5f, 7.2f, 2.0f, 3.5f, steel)
-                b(11.2f, 9.2f, 2.2f, 1.8f, steel)
-            }
-            "frost_cannon" -> {
-                // Liquid nitrogen cryo cannon w/ pressurized cyan tank
-                b(1.5f, 4.5f, 5f, 4f, woodDark)
-                b(5.5f, 2.2f, 11f, 5.4f, outline)
-                b(6.0f, 2.8f, 10f, 4.2f, Color(0xFF38BDF8))
-                b(6.8f, 3.4f, 8.4f, 1.4f, Color(0xFFE0F2FE))
-                b(16f, 3.6f, 5.0f, 3.4f, darkSteel)
-                b(19.8f, 3.0f, 1.8f, 4.6f, Color(0xFF7DD3FC))
-                b(7.2f, 7.2f, 3f, 3.6f, darkSteel)
-            }
-            "solar_railgun" -> {
-                // Long SVD sniper rifle w/ optical scope
-                b(0.5f, 5.2f, 5.2f, 3.8f, woodDark)
-                b(1.0f, 5.6f, 4.2f, 2.8f, wood)
-                b(5.2f, 4.4f, 16.5f, 2.6f, outline)
-                b(5.8f, 4.9f, 15.2f, 1.4f, steel)
-                b(11.5f, 4.7f, 4.0f, 1.8f, wood)
-                // Scope mounted on top
-                b(7.5f, 2.0f, 6.2f, 2.2f, darkSteel)
-                b(12.8f, 2.2f, 1.2f, 1.8f, brass)
-                b(9.4f, 6.8f, 2.6f, 3.4f, darkSteel)
-            }
-            "hunting_rifle" -> {
-                // Classic wooden bolt-action hunting rifle
-                b(0.5f, 5.2f, 6.2f, 3.8f, woodDark)
-                b(1.0f, 5.6f, 5.2f, 2.8f, wood)
-                b(6.5f, 4.6f, 14.5f, 2.2f, outline)
-                b(7.0f, 5.0f, 13.5f, 1.2f, steel)
-                b(9.5f, 3.8f, 1.6f, 1.2f, lightSteel) // bolt handle
-                b(19.5f, 3.5f, 1.0f, 1.4f, darkSteel)
-            }
-            "dual_glocks" -> {
-                // Pair of akimbo tactical pistols
-                b(2.0f, 2.2f, 8.2f, 3.2f, outline)
-                b(2.5f, 2.6f, 7.2f, 2.2f, darkSteel)
-                b(2.2f, 5.0f, 2.8f, 3.0f, steel)
-                b(11.5f, 4.0f, 8.5f, 3.2f, outline)
-                b(12.0f, 4.4f, 7.5f, 2.2f, steel)
-                b(11.8f, 6.8f, 2.8f, 3.0f, darkSteel)
-                b(18.0f, 4.8f, 1.5f, 1.0f, brass)
-            }
-            "combat_saiga" -> {
-                // Tactical box-mag Saiga-12 shotgun
-                b(0.8f, 4.8f, 4.8f, 4.0f, darkSteel)
-                b(5.4f, 3.4f, 11.2f, 3.8f, outline)
-                b(5.9f, 3.9f, 10.2f, 2.6f, darkSteel)
-                b(10.0f, 4.2f, 5.0f, 1.2f, Color(0xFFF97316))
-                b(16.6f, 4.0f, 4.2f, 2.2f, steel)
-                b(9.2f, 7.0f, 3.6f, 4.2f, outline)
-                b(9.8f, 7.2f, 2.4f, 3.4f, steel)
-            }
-            "flamethrower_mk1" -> {
-                // Heavy orange-tank flamethrower
-                b(1.0f, 2.8f, 6.2f, 6.4f, outline)
-                b(1.6f, 3.4f, 5.0f, 5.2f, Color(0xFFEA580C))
-                b(2.2f, 4.0f, 3.8f, 1.6f, Color(0xFFFDE047))
-                b(7.2f, 4.2f, 11.5f, 3.2f, outline)
-                b(7.6f, 4.8f, 10.5f, 2.0f, darkSteel)
-                b(18.5f, 3.6f, 2.6f, 4.4f, Color(0xFFFB923C))
-                b(9.5f, 7.2f, 2.4f, 3.2f, steel)
-            }
-            "vss_vintorez" -> {
-                // Suppressed VSS DMR w/ integrated barrel & scope
-                b(0.5f, 5.0f, 5.4f, 4.0f, woodDark)
-                b(1.0f, 5.4f, 4.4f, 2.8f, wood)
-                b(5.6f, 4.2f, 8.2f, 3.0f, outline)
-                b(6.1f, 4.6f, 7.2f, 2.0f, darkSteel)
-                b(13.6f, 4.0f, 7.8f, 3.4f, Color(0xFF1F2937)) // thick silencer
-                b(7.4f, 2.2f, 5.5f, 2.0f, darkSteel)
-                b(12.2f, 2.4f, 1.1f, 1.5f, Color(0xFF22D3EE))
-                b(9.6f, 7.0f, 2.6f, 3.6f, steel)
-            }
-            "m249_saw" -> {
-                // Belt-fed LMG M249 w/ big olive ammo box
-                b(1.0f, 4.6f, 4.6f, 3.8f, darkSteel)
-                b(5.4f, 3.4f, 11.2f, 3.8f, outline)
-                b(6.0f, 3.9f, 10.0f, 2.6f, steel)
-                b(8.0f, 7.0f, 5.2f, 4.2f, Color(0xFF4D7C0F))
-                b(10.0f, 5.6f, 3.2f, 1.6f, brass) // ammo belt
-                b(16.6f, 4.2f, 4.8f, 1.8f, lightSteel)
-                b(18.5f, 6.0f, 1.2f, 3.6f, darkSteel) // bipod
-            }
-            "barrett_50" -> {
-                // Massive .50 cal anti-materiel sniper w/ muzzle brake
-                b(0.5f, 4.8f, 4.8f, 3.8f, darkSteel)
-                b(5.0f, 4.0f, 14.5f, 3.2f, outline)
-                b(5.5f, 4.5f, 13.5f, 2.0f, steel)
-                b(19.2f, 3.2f, 2.4f, 4.6f, darkSteel) // chunky muzzle brake
-                b(19.6f, 3.8f, 1.6f, 3.4f, brass)
-                b(7.2f, 1.8f, 7.0f, 2.2f, darkSteel)
-                b(13.2f, 2.0f, 1.2f, 1.8f, brass)
-                b(11.0f, 7.0f, 3.4f, 3.2f, steel)
-            }
-            "omega_annihilator" -> {
-                // Heavy rotary Minigun "Мясорубка" w/ brass drum & crimson glow
-                b(1.5f, 4.2f, 8.5f, 5.6f, outline)
-                b(2.2f, 4.8f, 7.2f, 4.4f, Color(0xFF7F1D1D))
-                b(5.5f, 8.2f, 5.2f, 3.6f, brass)
-                b(10f, 3.4f, 11f, 1.6f, steel)
-                b(10f, 5.4f, 11.4f, 1.6f, lightSteel)
-                b(10f, 7.4f, 11f, 1.6f, steel)
-                b(18.5f, 3.0f, 2.0f, 6.4f, Color(0xFFDC2626))
-                b(13.5f, 3.0f, 1.5f, 6.4f, darkSteel)
-            }
-            else -> {
-                // Admin RPG Launcher "Судный День"
-                b(1f, 3.8f, 17f, 4.8f, outline)
-                b(1.5f, 4.4f, 16f, 3.6f, Color(0xFF581C87))
-                b(4f, 4.2f, 11f, 1.2f, brass)
-                b(17.5f, 3.0f, 4.0f, 6.2f, Color(0xFFD946EF))
-                b(19.5f, 3.8f, 2.0f, 4.6f, brass)
-                b(7f, 8.0f, 2.6f, 3.2f, darkSteel)
-            }
+/**
+ * Cached pixel-art tactical vest icon for Shop & Inventory cards.
+ */
+@Composable
+fun PixelArmorIcon(
+    colorHex: String,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val tex = EntityTextures.armorIcon(colorHex)
+        val scale = minOf(size.width / tex.width, size.height / tex.height)
+        val dw = (tex.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = (tex.height * scale).roundToInt().coerceAtLeast(1)
+        val ox = ((size.width - dw) / 2f).roundToInt()
+        val oy = ((size.height - dh) / 2f).roundToInt()
+        drawImage(
+            image = tex,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.None
+        )
+    }
+}
+
+/**
+ * Cached pixel-art consumable icon (medkit / armor plate) for Shop & Inventory cards.
+ */
+@Composable
+fun PixelConsumableIcon(
+    consumableId: String,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val tex = if (consumableId.contains("armor", ignoreCase = true) || consumableId.contains("plate", ignoreCase = true) || consumableId.contains("shield", ignoreCase = true)) {
+            EntityTextures.armorPlateIcon
+        } else {
+            EntityTextures.medkitIcon
         }
+        val scale = minOf(size.width / tex.width, size.height / tex.height)
+        val dw = (tex.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = (tex.height * scale).roundToInt().coerceAtLeast(1)
+        val ox = ((size.width - dw) / 2f).roundToInt()
+        val oy = ((size.height - dh) / 2f).roundToInt()
+        drawImage(
+            image = tex,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.None
+        )
     }
 }
 
@@ -324,11 +217,13 @@ fun PixelCharacterPreview(
         block(9.3f, 15.2f, 2.7f, 1f, Color(0xFF0D0F10))
 
         block(5f, 8.5f, 8f, 4.8f, Color(0xFF0B101A))
-        block(5.5f, 9f, 7f, 4f, outfit)
-        if (armorColor != null) {
-            block(6f, 9.2f, 6f, 2.6f, armorColor)
-            block(7.5f, 9.8f, 3f, 1.2f, Color.White.copy(alpha = 0.3f))
-        }
+        block(5.5f, 9f, 7f, 4f, armorColor ?: outfit)
+        drawImage(
+            image = EntityTextures.heroVestOverlay,
+            dstOffset = IntOffset((ox + 5.5f * px).roundToInt(), (oy + 9f * px).roundToInt()),
+            dstSize = IntSize((7f * px).roundToInt().coerceAtLeast(1), (4f * px).roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.None
+        )
         block(5.5f, 12.2f, 7f, 0.8f, Color(0xFF334155))
         block(8.2f, 12.1f, 1.6f, 1f, Color(0xFFD9A326))
 
@@ -354,18 +249,13 @@ fun PixelCharacterPreview(
             5 -> { block(4.6f, 1.6f, 8.8f, 3.8f, hair); block(5.8f, 4.9f, 6.4f, 1.6f, Color(0xFF00E5FF).copy(alpha = 0.78f)); block(6.4f, 5.1f, 2.4f, 0.5f, Color.White.copy(alpha = 0.6f)) }
         }
 
-        val wc = Color(weapon.bulletColor)
-        block(12.4f, 10.6f, 4.2f, 1.5f, Color(0xFF1F2426))
-        block(13.2f, 10.8f, 2.8f, 0.8f, wc)
-        if (weapon.mapWipe) {
-            block(12.0f, 9.8f, 5.6f, 2.8f, Color(0xFFD946EF))
-            block(14.5f, 9.5f, 2.5f, 3.4f, Color(0xFFFFB800))
-        } else if (weapon.oneShot) {
-            block(12.2f, 10.0f, 5.2f, 2.4f, Color(0xFFFF1744))
-            block(14.8f, 9.8f, 2.2f, 2.8f, Color(0xFFFFB800))
-        } else if (weapon.piercing) {
-            block(15.6f, 10.3f, 2.0f, 1.8f, Color(0xFFFFB800))
-        }
+        val wTex = EntityTextures.weaponIconTex(weapon.id)
+        drawImage(
+            image = wTex,
+            dstOffset = IntOffset((ox + 11.4f * px).roundToInt(), (oy + 9.6f * px).roundToInt()),
+            dstSize = IntSize((6.6f * px).roundToInt().coerceAtLeast(1), (3.3f * px).roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.None
+        )
     }
 }
 
@@ -399,11 +289,13 @@ fun DrawScope.drawTopDownPlayer(
     auraId: String = "",
     domeActive: Boolean = false,
     rageActive: Boolean = false,
-    pulse: Float = 0.5f
+    pulse: Float = 0.5f,
+    armorHex: String? = null
 ) {
     val skin = if (hitFlash > 0f) Color.White else parseHexColor(skinHex, Color(0xFFF1C27D))
     val hair = if (hitFlash > 0f) Color.White else parseHexColor(hairHex, Color(0xFF7F1D1D))
     val outfit = if (hitFlash > 0f) Color.White else parseHexColor(outfitHex, Color(0xFF3F4B52))
+    val torsoColor = if (hitFlash > 0f) Color.White else armorHex?.let { parseHexColor(it, outfit) } ?: outfit
     val weapon = GameCatalog.weaponById(weaponId)
     val bob = if (isMoving) sin(walkCycle) * 2.5f else 0f
     val legSwing = if (isMoving) sin(walkCycle) * 5f else 0f
@@ -437,18 +329,26 @@ fun DrawScope.drawTopDownPlayer(
         // Survivor boots
         drawRect(Color(0xFF1A1D1F), Offset(x - 9f + legSwing, y - 12f), Size(8f, 6f))
         drawRect(Color(0xFF1A1D1F), Offset(x - 9f - legSwing, y + 6f), Size(8f, 6f))
-        // Backpack on back
-        drawRect(Color(0xFF111315), Offset(x - 17f, y - 9f + bob * 0.3f), Size(8f, 18f))
-        drawRect(Color(0xFF5A4632), Offset(x - 15.5f, y - 7.5f + bob * 0.3f), Size(5.5f, 15f))
-        // Shoulders & survivor jacket
+        // Textured backpack on back
+        drawImage(
+            image = EntityTextures.heroBackpack,
+            dstOffset = IntOffset((x - 18f).roundToInt(), (y - 9f + bob * 0.3f).roundToInt()),
+            dstSize = IntSize(10, 18),
+            filterQuality = FilterQuality.None
+        )
+        // Shoulders & survivor jacket / equipped armor texture overlay
         drawRoundRect(Color(0xFF0D0F10), Offset(x - 12f, y - 14f + bob * 0.3f), Size(22f, 28f), CornerRadius(5f))
-        drawRoundRect(outfit, Offset(x - 10f, y - 12f + bob * 0.3f), Size(18f, 24f), CornerRadius(4f))
+        drawRoundRect(torsoColor, Offset(x - 10f, y - 12f + bob * 0.3f), Size(18f, 24f), CornerRadius(4f))
+        if (hitFlash <= 0f) {
+            drawImage(
+                image = EntityTextures.heroVestOverlay,
+                dstOffset = IntOffset((x - 10f).roundToInt(), (y - 12f + bob * 0.3f).roundToInt()),
+                dstSize = IntSize(18, 24),
+                filterQuality = FilterQuality.None
+            )
+        }
 
-        // Distinct top-down weapon silhouette per firearm!
-        val outlineCol = Color(0xFF0B0D0E)
-        val steelCol = Color(0xFF4B5563)
-        val woodCol = Color(0xFF7C4A22)
-        val brassCol = Color(0xFFE5A93B)
+        // Textured pixel-art weapon sprite in hand!
         val barrelLen = when (weapon.id) {
             "admin_reaper", "omega_annihilator" -> 34f
             "barrett_50" -> 39f
@@ -461,94 +361,30 @@ fun DrawScope.drawTopDownPlayer(
             "smg_viper", "dual_glocks" -> 20f
             else -> 16f
         }
-        when (weapon.id) {
-            "rusty_pistol" -> {
-                drawRect(outlineCol, Offset(x + 5f, y + 3.5f), Size(13f, 7f))
-                drawRect(steelCol, Offset(x + 6f, y + 4.5f), Size(11f, 5f))
-            }
-            "hunting_rifle" -> {
-                drawRect(woodCol, Offset(x - 3f, y + 4f), Size(11f, 6f))
-                drawRect(outlineCol, Offset(x + 6f, y + 3.8f), Size(26f, 6.5f))
-                drawRect(steelCol, Offset(x + 7f, y + 4.8f), Size(24f, 4.5f))
-            }
-            "dual_glocks" -> {
-                drawRect(outlineCol, Offset(x + 5f, y - 9.5f), Size(13f, 6.5f))
-                drawRect(steelCol, Offset(x + 6f, y - 8.5f), Size(11f, 4.5f))
-                drawRect(outlineCol, Offset(x + 5f, y + 3.5f), Size(13f, 6.5f))
-                drawRect(steelCol, Offset(x + 6f, y + 4.5f), Size(11f, 4.5f))
-            }
-            "smg_viper" -> {
-                drawRect(outlineCol, Offset(x + 4f, y + 2.5f), Size(17f, 9f))
-                drawRect(Color(0xFF282C30), Offset(x + 5f, y + 3.5f), Size(15f, 7f))
-                drawRect(steelCol, Offset(x + 17f, y + 5f), Size(4f, 4f))
-            }
-            "shotgun_boom" -> {
-                drawRect(woodCol, Offset(x - 2f, y + 4f), Size(10f, 6f))
-                drawRect(outlineCol, Offset(x + 5f, y + 2.5f), Size(20f, 9f))
-                drawRect(Color(0xFF9CA3AF), Offset(x + 6f, y + 3.8f), Size(18f, 3f))
-                drawRect(Color(0xFF9CA3AF), Offset(x + 6f, y + 7.2f), Size(18f, 3f))
-            }
-            "combat_saiga" -> {
-                drawRect(outlineCol, Offset(x + 3f, y + 2.5f), Size(25f, 9f))
-                drawRect(Color(0xFF282C30), Offset(x + 4f, y + 3.5f), Size(23f, 7f))
-                drawRect(Color(0xFFF97316), Offset(x + 10f, y + 3.5f), Size(7f, 2.5f))
-            }
-            "flamethrower_mk1" -> {
-                drawRect(outlineCol, Offset(x + 2f, y + 1.5f), Size(26f, 11f))
-                drawRect(Color(0xFFEA580C), Offset(x + 4f, y + 2.5f), Size(11f, 9f))
-                drawRect(Color(0xFF282C30), Offset(x + 15f, y + 4f), Size(11f, 6f))
-                drawRect(Color(0xFFFDE047), Offset(x + 25f, y + 3f), Size(4f, 8f))
-            }
-            "plasma_rifle" -> { // AK-47
-                drawRect(woodCol, Offset(x - 3f, y + 4f), Size(10f, 6f))
-                drawRect(outlineCol, Offset(x + 5f, y + 3f), Size(24f, 8f))
-                drawRect(Color(0xFF282C30), Offset(x + 6f, y + 4f), Size(13f, 6f))
-                drawRect(woodCol, Offset(x + 14f, y + 4f), Size(6f, 6f))
-                drawRect(steelCol, Offset(x + 20f, y + 5f), Size(8f, 4f))
-            }
-            "frost_cannon" -> { // Nitrogen cryo gun w/ side cyan tank
-                drawRect(outlineCol, Offset(x + 4f, y + 1.5f), Size(22f, 11f))
-                drawRect(Color(0xFF38BDF8), Offset(x + 6f, y + 2.5f), Size(12f, 9f))
-                drawRect(Color(0xFF282C30), Offset(x + 18f, y + 3.5f), Size(8f, 7f))
-            }
-            "solar_railgun" -> { // Long SVD sniper w/ scope
-                drawRect(woodCol, Offset(x - 4f, y + 4f), Size(12f, 6f))
-                drawRect(outlineCol, Offset(x + 6f, y + 3.5f), Size(32f, 7f))
-                drawRect(steelCol, Offset(x + 7f, y + 4.5f), Size(30f, 5f))
-                drawRect(brassCol, Offset(x + 10f, y + 2f), Size(9f, 3f))
-            }
-            "vss_vintorez" -> { // Suppressed DMR w/ cyan scope glint
-                drawRect(woodCol, Offset(x - 3f, y + 4f), Size(10f, 6f))
-                drawRect(outlineCol, Offset(x + 5f, y + 3f), Size(30f, 8f))
-                drawRect(Color(0xFF1F2937), Offset(x + 6f, y + 4f), Size(28f, 6f))
-                drawRect(Color(0xFF22D3EE), Offset(x + 11f, y + 2f), Size(8f, 2.5f))
-            }
-            "m249_saw" -> { // Belt-fed LMG w/ olive ammo box
-                drawRect(outlineCol, Offset(x + 2f, y + 2f), Size(30f, 10f))
-                drawRect(steelCol, Offset(x + 4f, y + 3.2f), Size(26f, 7.6f))
-                drawRect(Color(0xFF4D7C0F), Offset(x + 9f, y + 10.5f), Size(9f, 6f))
-                drawRect(brassCol, Offset(x + 11f, y + 8f), Size(5f, 3f))
-            }
-            "barrett_50" -> { // Heavy .50 cal w/ muzzle brake
-                drawRect(outlineCol, Offset(x + 2f, y + 2.8f), Size(38f, 8.4f))
-                drawRect(steelCol, Offset(x + 4f, y + 3.8f), Size(32f, 6.4f))
-                drawRect(brassCol, Offset(x + 11f, y + 2f), Size(10f, 2.8f))
-                drawRect(Color(0xFF282C30), Offset(x + 35f, y + 1.8f), Size(6f, 10.4f))
-            }
-            "omega_annihilator" -> { // Giant rotary Minigun
-                drawRect(outlineCol, Offset(x + 2f, y + 1f), Size(34f, 13f))
-                drawRect(Color(0xFF7F1D1D), Offset(x + 3f, y + 2.5f), Size(13f, 10f))
-                drawRect(brassCol, Offset(x + 5f, y + 11f), Size(9f, 5f))
-                drawRect(Color(0xFF9CA3AF), Offset(x + 16f, y + 2.5f), Size(19f, 2.5f))
-                drawRect(Color(0xFFDC2626), Offset(x + 16f, y + 6.2f), Size(19f, 2.5f))
-                drawRect(Color(0xFF9CA3AF), Offset(x + 16f, y + 10f), Size(19f, 2.5f))
-            }
-            else -> { // Admin RPG Launcher
-                drawRect(outlineCol, Offset(x + 0f, y + 1f), Size(35f, 12f))
-                drawRect(Color(0xFF581C87), Offset(x + 1f, y + 2.5f), Size(32f, 9f))
-                drawRect(brassCol, Offset(x + 10f, y + 2.5f), Size(12f, 3f))
-                drawRect(Color(0xFFD946EF), Offset(x + 31f, y + 1.5f), Size(6f, 11f))
-            }
+        val wTex = EntityTextures.weaponIconTex(weapon.id)
+        if (weapon.id == "dual_glocks") {
+            val singleTex = EntityTextures.weaponIconTex("rusty_pistol")
+            drawImage(
+                image = singleTex,
+                dstOffset = IntOffset((x + 2f).roundToInt(), (y - 13f).roundToInt()),
+                dstSize = IntSize(20, 10),
+                filterQuality = FilterQuality.None
+            )
+            drawImage(
+                image = singleTex,
+                dstOffset = IntOffset((x + 2f).roundToInt(), (y + 3f).roundToInt()),
+                dstSize = IntSize(20, 10),
+                filterQuality = FilterQuality.None
+            )
+        } else {
+            val drawW = (barrelLen + 14f).roundToInt()
+            val drawH = (drawW * 0.50f).roundToInt().coerceIn(11, 20)
+            drawImage(
+                image = wTex,
+                dstOffset = IntOffset((x - 3f).roundToInt(), (y + 7f - drawH / 2f).roundToInt()),
+                dstSize = IntSize(drawW, drawH),
+                filterQuality = FilterQuality.None
+            )
         }
 
         // Bright warm muzzle flash
@@ -616,75 +452,39 @@ fun DrawScope.drawEnemySprite(e: GameEnemy) {
     val angleDeg = (e.angle * 180.0 / PI).toFloat()
     drawOval(Color.Black.copy(alpha = 0.52f), Offset(e.x - e.radius, e.y + e.radius * 0.35f), Size(e.radius * 2f, e.radius * 0.9f))
 
+    val r = e.radius
     if (e.kind == EnemyKind.GUNNER) {
-        // --- SHOOTING SKELETON ---
-        val bone = when {
-            e.hitFlash > 0f -> Color.White
-            e.slowTimer > 0f -> Color(0xFFBAE6FD)
-            else -> Color(0xFFE7E5E4)
+        val tex = when {
+            e.hitFlash > 0f -> EntityTextures.skeletonHit
+            e.slowTimer > 0f -> EntityTextures.skeletonFrozen
+            else -> EntityTextures.skeletonGunner
         }
-        val ribShade = if (e.hitFlash > 0f) Color.White else Color(0xFF9CA3AF)
+        val dw = (r * 3.05f).roundToInt()
+        val dh = (r * 2.68f).roundToInt()
         rotate(degrees = angleDeg, pivot = Offset(e.x, e.y)) {
-            // Bony shoulders & ribcage
-            drawRoundRect(Color(0xFF0D0F10), Offset(e.x - 10f, e.y - 12f), Size(18f, 24f), CornerRadius(4f))
-            drawRect(ribShade, Offset(e.x - 7f, e.y - 9f), Size(12f, 4f))
-            drawRect(ribShade, Offset(e.x - 7f, e.y - 2f), Size(12f, 4f))
-            drawRect(ribShade, Offset(e.x - 7f, e.y + 5f), Size(12f, 4f))
-            // Bony arm holding rusted rifle
-            drawRect(bone, Offset(e.x + 2f, e.y + 5f), Size(12f, 4f))
-            drawRect(Color(0xFF111315), Offset(e.x + 5f, e.y + 4f), Size(22f, 7f))
-            drawRect(Color(0xFF4B5563), Offset(e.x + 6f, e.y + 5f), Size(20f, 5f))
-            drawRect(Color(0xFFBCEE68), Offset(e.x + 22f, e.y + 6f), Size(4f, 3f))
-            // Pale cracked skull
-            drawCircle(Color(0xFF0D0F10), radius = 11.2f, center = Offset(e.x, e.y))
-            drawCircle(bone, radius = 9.4f, center = Offset(e.x, e.y))
-            // Dark hollow eye sockets
-            drawRect(Color(0xFF111315), Offset(e.x + 2f, e.y - 5.5f), Size(4.5f, 4f))
-            drawRect(Color(0xFF111315), Offset(e.x + 2f, e.y + 1.5f), Size(4.5f, 4f))
-            // Eerie sickly-green glowing pupil dots
-            drawRect(Color(0xFFBCEE68), Offset(e.x + 4f, e.y - 4.2f), Size(2f, 2f))
-            drawRect(Color(0xFFBCEE68), Offset(e.x + 4f, e.y + 2.8f), Size(2f, 2f))
+            drawImage(
+                image = tex,
+                dstOffset = IntOffset((e.x - dw * 0.44f).roundToInt(), (e.y - dh * 0.50f).roundToInt()),
+                dstSize = IntSize(dw, dh),
+                filterQuality = FilterQuality.None
+            )
         }
     } else {
-        // --- ZOMBIE (Shambler / Fast Ghoul / Brute Riot Zombie) ---
-        val skin = when {
-            e.hitFlash > 0f -> Color.White
-            e.slowTimer > 0f -> Color(0xFF7DD3FC)
-            e.kind == EnemyKind.TANK -> Color(0xFF4E6B47)
-            e.kind == EnemyKind.MINION -> Color(0xFF738262)
-            else -> Color(0xFF637A55)
+        val tex = when {
+            e.hitFlash > 0f -> EntityTextures.zombieHit
+            e.slowTimer > 0f -> EntityTextures.zombieFrozen
+            e.kind == EnemyKind.TANK -> EntityTextures.zombieTank
+            e.kind == EnemyKind.MINION -> EntityTextures.zombieMinion
+            else -> EntityTextures.zombieShambler
         }
-        val clothes = when {
-            e.hitFlash > 0f -> Color.White
-            e.kind == EnemyKind.TANK -> Color(0xFF262A2E) // Dark riot gear
-            e.kind == EnemyKind.MINION -> Color(0xFF52342A)
-            else -> Color(0xFF3E4239) // Tattered rags
-        }
-        val r = e.radius
+        val sz = (r * 2.85f).roundToInt()
         rotate(degrees = angleDeg, pivot = Offset(e.x, e.y)) {
-            // Outstretched reaching zombie arms!
-            drawRect(Color(0xFF0D0F10), Offset(e.x + 2f, e.y - r - 1f), Size(r * 1.15f, 7f))
-            drawRect(skin, Offset(e.x + 3f, e.y - r + 0.5f), Size(r * 1.0f, 4f))
-            drawRect(Color(0xFF0D0F10), Offset(e.x + 2f, e.y + r - 6f), Size(r * 1.15f, 7f))
-            drawRect(skin, Offset(e.x + 3f, e.y + r - 4.5f), Size(r * 1.0f, 4f))
-            // Broad torn shirt torso
-            drawRoundRect(Color(0xFF0D0F10), Offset(e.x - r * 0.85f, e.y - r * 0.9f), Size(r * 1.6f, r * 1.8f), CornerRadius(5f))
-            drawRoundRect(clothes, Offset(e.x - r * 0.72f, e.y - r * 0.76f), Size(r * 1.35f, r * 1.52f), CornerRadius(4f))
-            // Blood stain smear on chest/mouth
-            drawRect(Color(0xFF7F1D1D).copy(alpha = 0.8f), Offset(e.x + r * 0.1f, e.y - 4f), Size(7f, 8f))
-            // Decaying zombie head
-            drawCircle(Color(0xFF0D0F10), radius = r * 0.68f, center = Offset(e.x + 1f, e.y))
-            drawCircle(skin, radius = r * 0.56f, center = Offset(e.x + 1f, e.y))
-            // Hollow staring undead eyes
-            drawRect(Color(0xFF111315), Offset(e.x + r * 0.25f, e.y - 5f), Size(4f, 3.5f))
-            drawRect(Color(0xFF111315), Offset(e.x + r * 0.25f, e.y + 1.5f), Size(4f, 3.5f))
-            if (e.kind == EnemyKind.TANK) {
-                drawRect(Color(0xFFDC2626), Offset(e.x + r * 0.30f, e.y - 4f), Size(2.5f, 2f))
-                drawRect(Color(0xFFDC2626), Offset(e.x + r * 0.30f, e.y + 2f), Size(2.5f, 2f))
-                // Heavy shoulder plates
-                drawRect(Color(0xFF3F454A), Offset(e.x - 10f, e.y - r - 2f), Size(14f, 6f))
-                drawRect(Color(0xFF3F454A), Offset(e.x - 10f, e.y + r - 4f), Size(14f, 6f))
-            }
+            drawImage(
+                image = tex,
+                dstOffset = IntOffset((e.x - sz * 0.48f).roundToInt(), (e.y - sz * 0.50f).roundToInt()),
+                dstSize = IntSize(sz, sz),
+                filterQuality = FilterQuality.None
+            )
         }
     }
 
@@ -745,40 +545,40 @@ fun DrawScope.drawBossSprite(boss: BossEntity, bossType: String, pulse: Float, p
 
     // Massive dark drop shadow
     drawOval(Color.Black.copy(alpha = 0.65f), Offset(x - 48f, y + 18f), Size(96f, 38f))
-    // Hulking undead shoulders & clawed arms
-    drawRoundRect(Color(0xFF0D0F10), Offset(x - 52f, y - 24f), Size(18f, 48f), CornerRadius(6f))
-    drawRoundRect(flesh, Offset(x - 49f, y - 21f), Size(14f, 42f), CornerRadius(5f))
-    drawRoundRect(Color(0xFF0D0F10), Offset(x + 34f, y - 24f), Size(18f, 48f), CornerRadius(6f))
-    drawRoundRect(flesh, Offset(x + 35f, y - 21f), Size(14f, 42f), CornerRadius(5f))
-    // Bloodied fists
-    drawRect(Color(0xFF7F1D1D), Offset(x - 49f, y + 14f), Size(14f, 8f))
-    drawRect(Color(0xFF7F1D1D), Offset(x + 35f, y + 14f), Size(14f, 8f))
-
-    // Massive stitched torso & torn overalls
-    drawRoundRect(Color(0xFF0D0F10), Offset(x - 40f, y - 40f), Size(80f, 80f), CornerRadius(14f))
-    drawRoundRect(flesh, Offset(x - 36f, y - 36f), Size(72f, 72f), CornerRadius(11f))
-    drawRect(if (boss.isGolden) Color(0xFF78350F) else Color(0xFF282C30), Offset(x - 34f, y + 8f), Size(68f, 26f))
-    // Exposed glowing mutant rib/vein cracks
-    drawCircle(veinColor.copy(alpha = 0.85f), radius = 12f + pulse * 3f, center = Offset(x, y - 4f))
-    drawLine(Color(0xFF111315), Offset(x - 24f, y - 16f), Offset(x + 20f, y + 14f), strokeWidth = 3f)
-    // Bloodied roaring jaw + eyes
-    drawRect(Color(0xFF111315), Offset(x - 18f, y - 26f), Size(11f, 9f))
-    drawRect(Color(0xFF111315), Offset(x + 7f, y - 26f), Size(11f, 9f))
-    drawRect(veinColor, Offset(x - 14f, y - 23f), Size(5f, 4f))
-    drawRect(veinColor, Offset(x + 9f, y - 23f), Size(5f, 4f))
-    drawRect(Color(0xFF7F1D1D), Offset(x - 16f, y - 14f), Size(32f, 8f))
-    drawRect(Color(0xFFE7E5E4), Offset(x - 12f, y - 14f), Size(5f, 4f))
-    drawRect(Color(0xFFE7E5E4), Offset(x + 7f, y - 14f), Size(5f, 4f))
+    val bossTex = when {
+        boss.hitFlash > 0f -> EntityTextures.bossHit
+        boss.isGolden -> EntityTextures.bossGolden
+        bossType == "MECHA" -> EntityTextures.bossMecha
+        bossType == "TITAN" -> EntityTextures.bossTitan
+        else -> EntityTextures.bossZombie
+    }
+    drawImage(
+        image = bossTex,
+        dstOffset = IntOffset((x - 54f).roundToInt(), (y - 54f).roundToInt()),
+        dstSize = IntSize(108, 108),
+        filterQuality = FilterQuality.None
+    )
+    if (boss.slowTimer > 0f && boss.hitFlash <= 0f) {
+        drawCircle(Color(0xFF38BDF8).copy(alpha = 0.25f), radius = 44f, center = Offset(x, y))
+    }
+    if (boss.phase >= 2 && boss.hitFlash <= 0f) {
+        drawCircle(veinColor.copy(alpha = 0.20f + pulse * 0.14f), radius = 50f + pulse * 6f, center = Offset(x, y), style = Stroke(3f))
+    }
 }
 
 fun DrawScope.drawCompanionDrone(x: Float, y: Float, angle: Float, colorHex: Long, pulse: Float) {
     val c = Color(colorHex)
-    drawCircle(c.copy(alpha = 0.22f + pulse * 0.12f), radius = 18f, center = Offset(x, y))
+    drawCircle(c.copy(alpha = 0.22f + pulse * 0.12f), radius = 19f, center = Offset(x, y))
+    drawCircle(c.copy(alpha = 0.65f), radius = 17f, center = Offset(x, y), style = Stroke(1.8f))
     val deg = (angle * 180.0 / PI).toFloat()
     rotate(degrees = deg, pivot = Offset(x, y)) {
-        drawRoundRect(Color(0xFF0D0F10), Offset(x - 11f, y - 11f), Size(22f, 22f), CornerRadius(6f))
-        drawRoundRect(c, Offset(x - 9f, y - 9f), Size(18f, 18f), CornerRadius(5f))
-        drawRect(Color(0xFFFFF8E1), Offset(x + 4f, y - 3f), Size(8f, 6f))
+        drawImage(
+            image = EntityTextures.droneBase,
+            dstOffset = IntOffset((x - 13f).roundToInt(), (y - 13f).roundToInt()),
+            dstSize = IntSize(26, 26),
+            filterQuality = FilterQuality.None
+        )
+        drawCircle(c, radius = 3.2f, center = Offset(x + 6f, y))
     }
 }
 
@@ -793,25 +593,34 @@ fun DrawScope.drawTeleporterPad(x: Float, y: Float, colorHex: Long, timeSec: Flo
 }
 
 fun DrawScope.drawTrapPad(t: com.example.data.model.TrapPad, active: Boolean, warning: Boolean) {
-    val baseCol = when {
+    val tex = when {
+        active -> EntityTextures.trapActive
+        warning -> EntityTextures.trapWarn
+        else -> EntityTextures.trapOff
+    }
+    val tile = 28f
+    var py = t.y
+    while (py < t.y + t.h) {
+        val dh = minOf(tile, t.y + t.h - py).roundToInt().coerceAtLeast(1)
+        var px = t.x
+        while (px < t.x + t.w) {
+            val dw = minOf(tile, t.x + t.w - px).roundToInt().coerceAtLeast(1)
+            drawImage(
+                image = tex,
+                dstOffset = IntOffset(px.roundToInt(), py.roundToInt()),
+                dstSize = IntSize(dw, dh),
+                filterQuality = FilterQuality.None
+            )
+            px += tile
+        }
+        py += tile
+    }
+    val borderCol = when {
         active -> Color(0xFFFF1744)
         warning -> Color(0xFFFFB800)
-        else -> Color(0xFF3F454A)
+        else -> Color(0xFF4B5563)
     }
-    drawRect(baseCol.copy(alpha = if (active) 0.50f else if (warning) 0.30f else 0.42f), Offset(t.x, t.y), Size(t.w, t.h))
-    drawRect(baseCol, Offset(t.x, t.y), Size(t.w, t.h), style = Stroke(3f))
-    if (active) {
-        val step = 24f
-        var py = t.y + 12f
-        while (py < t.y + t.h - 8f) {
-            var px = t.x + 12f
-            while (px < t.x + t.w - 8f) {
-                drawCircle(Color(0xFFE7E5E4), radius = 4f, center = Offset(px, py))
-                px += step
-            }
-            py += step
-        }
-    }
+    drawRect(borderCol, Offset(t.x, t.y), Size(t.w, t.h), style = Stroke(2.5f))
 }
 
 fun DrawScope.drawBreakableWall(bw: com.example.game.RuntimeBreakable) {

@@ -513,7 +513,8 @@ private fun PvpArenaView(
                         weaponId = profile.equippedWeaponId,
                         hitFlash = engine.hitFlash,
                         muzzleFlash = engine.muzzleFlash,
-                        isLocal = true
+                        isLocal = true,
+                        armorHex = GameCatalog.armorById(profile.equippedArmorId)?.colorHex
                     )
                 }
 

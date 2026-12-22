@@ -55,6 +55,8 @@ import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
 import com.example.data.model.ItemRarity
 import com.example.data.model.PlayerProfile
+import com.example.ui.components.PixelArmorIcon
+import com.example.ui.components.PixelConsumableIcon
 import com.example.ui.components.PixelWeaponIcon
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.DangerCrimson
@@ -248,8 +250,8 @@ fun InventoryScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (item.category == "WEAPON") {
-                                    Surface(
+                                when (item.category) {
+                                    "WEAPON" -> Surface(
                                         color = VoidBg,
                                         shape = RoundedCornerShape(4.dp),
                                         modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
@@ -257,6 +259,26 @@ fun InventoryScreen(
                                         PixelWeaponIcon(
                                             weaponId = item.itemDefId,
                                             modifier = Modifier.size(width = 64.dp, height = 36.dp).padding(4.dp)
+                                        )
+                                    }
+                                    "ARMOR" -> Surface(
+                                        color = VoidBg,
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                                    ) {
+                                        PixelArmorIcon(
+                                            colorHex = GameCatalog.armorById(item.itemDefId)?.colorHex ?: "#6B7280",
+                                            modifier = Modifier.size(width = 48.dp, height = 42.dp).padding(4.dp)
+                                        )
+                                    }
+                                    "CONSUMABLE" -> Surface(
+                                        color = VoidBg,
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                                    ) {
+                                        PixelConsumableIcon(
+                                            consumableId = item.itemDefId,
+                                            modifier = Modifier.size(width = 48.dp, height = 40.dp).padding(4.dp)
                                         )
                                     }
                                 }
@@ -421,6 +443,7 @@ fun ShopScreen(
                             rarityColor = a.rarity.color,
                             canAfford = profile.coins >= a.price,
                             alreadyOwned = owned,
+                            armorColorHex = a.colorHex,
                             onBuy = { onBuyArmor(a.id) }
                         )
                     }
@@ -440,6 +463,7 @@ fun ShopScreen(
                             rarityColor = c.rarity.color,
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = false,
+                            consumableId = c.id,
                             onBuy = { onBuyConsumable(c.id) }
                         )
                     }
@@ -533,6 +557,8 @@ private fun ShopItemCard(
     canAfford: Boolean,
     alreadyOwned: Boolean,
     weaponId: String? = null,
+    armorColorHex: String? = null,
+    consumableId: String? = null,
     onBuy: () -> Unit
 ) {
     Surface(
@@ -542,8 +568,8 @@ private fun ShopItemCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (weaponId != null) {
-                    Surface(
+                when {
+                    weaponId != null -> Surface(
                         color = VoidBg,
                         shape = RoundedCornerShape(4.dp),
                         modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
@@ -551,6 +577,26 @@ private fun ShopItemCard(
                         PixelWeaponIcon(
                             weaponId = weaponId,
                             modifier = Modifier.size(width = 72.dp, height = 40.dp).padding(4.dp)
+                        )
+                    }
+                    armorColorHex != null -> Surface(
+                        color = VoidBg,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                    ) {
+                        PixelArmorIcon(
+                            colorHex = armorColorHex,
+                            modifier = Modifier.size(width = 52.dp, height = 46.dp).padding(4.dp)
+                        )
+                    }
+                    consumableId != null -> Surface(
+                        color = VoidBg,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.border(1.dp, SlateBorder, RoundedCornerShape(4.dp))
+                    ) {
+                        PixelConsumableIcon(
+                            consumableId = consumableId,
+                            modifier = Modifier.size(width = 52.dp, height = 44.dp).padding(4.dp)
                         )
                     }
                 }

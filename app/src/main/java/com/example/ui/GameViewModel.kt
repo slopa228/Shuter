@@ -129,6 +129,10 @@ class GameViewModel(
     private val _explorationMap = MutableStateFlow<Map<String, Int>>(emptyMap())
     val explorationMap: StateFlow<Map<String, Int>> = _explorationMap.asStateFlow()
 
+    private val mapRestartIntervalSec = 300
+    private val _mapResetSecondsLeft = MutableStateFlow(mapRestartIntervalSec)
+    val mapResetSecondsLeft: StateFlow<Int> = _mapResetSecondsLeft.asStateFlow()
+
     // --- PVP DUEL STATE ---
     private val _activePvpRoomCode = MutableStateFlow<String?>(null)
     val activePvpRoomCode: StateFlow<String?> = _activePvpRoomCode.asStateFlow()
@@ -488,6 +492,24 @@ class GameViewModel(
             _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.PLAY
             _isInitializing.value = false
         }
+        viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                if (_isInitializing.value) continue
+                if (!isInForeground) continue
+                if (_currentScreen.value == AppScreen.PVP) continue
+                val next = _mapResetSecondsLeft.value - 1
+                if (next == 30) {
+                    _mapResetSecondsLeft.value = next
+                    showMessage("Перезапуск карты через 30 сек...")
+                } else if (next <= 0) {
+                    _mapResetSecondsLeft.value = mapRestartIntervalSec
+                    resetCurrentRoom(auto = true)
+                } else {
+                    _mapResetSecondsLeft.value = next
+                }
+            }
+        }
     }
 
     private fun unwrapAndLog(error: Throwable, fallbackMsg: String) {
@@ -711,6 +733,7 @@ class GameViewModel(
         val mapDef = GameCatalog.mapById(mapId)
         val profile = profileState.value ?: PlayerProfile(userId = currentUserId)
         presenceJob?.cancel()
+        _mapResetSecondsLeft.value = mapRestartIntervalSec
         if (offlineStore != null) {
             _selectedMapId.value = mapId
             gameEngine.loadMap(mapDef, profile)
@@ -729,11 +752,17 @@ class GameViewModel(
         }
     }
 
-    fun resetCurrentRoom() {
+    fun resetCurrentRoom(auto: Boolean = false) {
         val mapId = _selectedMapId.value
+        _mapResetSecondsLeft.value = mapRestartIntervalSec
+        val msg = if (auto) {
+            "Карта перезапущена (таймер 5 мин): сундуки и босс обновлены!"
+        } else {
+            "Карта обновлена: сундуки и босс снова активны!"
+        }
         if (offlineStore != null) {
             gameEngine.loadMap(GameCatalog.mapById(mapId), offlineStore.profile.value)
-            showMessage("Карта обновлена: сундуки и босс снова активны!")
+            showMessage(msg)
             return
         }
         viewModelScope.launch {
@@ -741,8 +770,8 @@ class GameViewModel(
             if (res.isSuccess) {
                 val p = profileState.value ?: PlayerProfile(userId = currentUserId)
                 gameEngine.loadMap(GameCatalog.mapById(mapId), p)
-                showMessage("Карта обновлена: сундуки и босс снова активны!")
-            } else {
+                showMessage(msg)
+            } else if (!auto) {
                 showMessage("Не удалось обновить карту")
             }
         }

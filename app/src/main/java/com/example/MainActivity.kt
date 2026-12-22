@@ -179,6 +179,7 @@ private fun AuthenticatedGameHost(
     val ownerPowers by viewModel.ownerPowers.collectAsStateWithLifecycle()
     val cameraZoom by viewModel.cameraZoom.collectAsStateWithLifecycle()
     val explorationMap by viewModel.explorationMap.collectAsStateWithLifecycle()
+    val mapResetSecondsLeft by viewModel.mapResetSecondsLeft.collectAsStateWithLifecycle()
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
     val adminLogs by viewModel.adminLogs.collectAsStateWithLifecycle()
     val adminLoading by viewModel.adminLoading.collectAsStateWithLifecycle()
@@ -244,6 +245,7 @@ private fun AuthenticatedGameHost(
                     isAdmin = isAdmin,
                     isOffline = isOffline,
                     medkitCount = medkitCount,
+                    mapResetSecondsLeft = mapResetSecondsLeft,
                     onZoomChange = { viewModel.setZoom(it) },
                     onSyncTick = { shooting, syncBoss -> viewModel.pushPresenceSnapshot(shooting, syncBoss) },
                     onUseMedkit = { viewModel.useQuickMedkit() },

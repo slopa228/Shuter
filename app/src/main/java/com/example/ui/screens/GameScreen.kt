@@ -157,6 +157,7 @@ fun GameScreen(
     isAdmin: Boolean,
     isOffline: Boolean = false,
     medkitCount: Int,
+    mapResetSecondsLeft: Int = 300,
     onZoomChange: (Float) -> Unit,
     onSyncTick: (shooting: Boolean, syncBoss: Boolean) -> Unit,
     onUseMedkit: () -> Unit,
@@ -428,7 +429,8 @@ fun GameScreen(
                         auraId = extras.equippedAuraId,
                         domeActive = engine.domeTimer > 0f,
                         rageActive = engine.rageTimer > 0f,
-                        pulse = pulse
+                        pulse = pulse,
+                        armorHex = GameCatalog.armorById(profile.equippedArmorId)?.colorHex
                     )
                 }
 
@@ -744,10 +746,17 @@ fun GameScreen(
                         HudMiniButton(Icons.Default.Chat, "Чат") { showChat = !showChat }
                     }
                     Surface(color = SlateSurface.copy(alpha = 0.85f), shape = RoundedCornerShape(8.dp)) {
+                        val secLeft = mapResetSecondsLeft.coerceAtLeast(0)
+                        val resetText = "${secLeft / 60}:${(secLeft % 60).toString().padStart(2, '0')}"
+                        val badgeLabel = if (hud.isSurvival) {
+                            "Волна ${hud.survivalWave} • ${hud.enemiesLeft} • ↻ $resetText"
+                        } else {
+                            "${hud.mapName} • ${hud.explorationPct}% • ↻ $resetText"
+                        }
                         Text(
-                            text = if (hud.isSurvival) "Волна ${hud.survivalWave} • ${hud.enemiesLeft}" else "${hud.mapName} • ${hud.explorationPct}%",
+                            text = badgeLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
+                            color = if (secLeft <= 30) AmberGold else Color.White,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
