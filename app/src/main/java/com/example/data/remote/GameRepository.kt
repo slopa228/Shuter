@@ -904,60 +904,39 @@ class GameRepository(private val db: FirebaseFirestore) {
         if (targetId.isBlank()) {
             return Result.failure(IllegalStateException("Не найден ID игрока"))
         }
+        val currentCoins = target.coins.coerceIn(0L, MAX_COINS)
+        val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
+        val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
+        val actualDelta = newCoins - currentCoins
+        if (safeDelta > 0L && currentCoins >= MAX_COINS) {
+            return Result.failure(IllegalStateException("Достигнут макс. баланс: 1 000 000 000 🪙"))
+        }
+        if (safeDelta < 0L && currentCoins <= 0L) {
+            return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
+        }
         return try {
             val targetRef = db.collection("players").document(targetId)
-            val freshSnap = try {
-                targetRef.get(Source.DEFAULT).await()
-            } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
-                    ensureNetworkEnabled()
-                    try {
-                        withTimeoutOrNull(4_000L) { targetRef.get(Source.SERVER).await() }
-                    } catch (_: FirebaseFirestoreException) {
-                        null
-                    }
-                } else {
-                    throw e
-                }
-            }
-            if (freshSnap != null && !freshSnap.exists()) {
-                return Result.failure(IllegalStateException("Профиль игрока не найден в базе"))
-            }
-            val currentCoins = ((freshSnap?.get("coins") as? Number)?.toLong() ?: target.coins)
-                .coerceIn(0L, MAX_COINS)
-            val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
-            val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
-            val actualDelta = newCoins - currentCoins
-            if (safeDelta > 0L && currentCoins >= MAX_COINS) {
-                return Result.failure(IllegalStateException("Достигнут макс. баланс: 1 000 000 000 🪙"))
-            }
-            if (safeDelta < 0L && currentCoins <= 0L) {
-                return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
-            }
             ensureNetworkEnabled()
+            // Single direct write (no blocking pre-read) so coins arrive immediately
             targetRef.update(
                 mapOf(
                     "coins" to newCoins,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            // Keep balance update successful even if audit log write hits a rule cap or transient issue
-            try {
-                val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-                val safeLogDelta = actualDelta.coerceIn(-MAX_COINS, MAX_COINS)
-                db.collection("admin_logs").document(logId).set(
-                    mapOf(
-                        "adminUid" to adminUid,
-                        "targetUserId" to targetId,
-                        "targetNickname" to target.nickname.take(30),
-                        "deltaCoins" to safeLogDelta,
-                        "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            // Fire audit log without blocking the coin grant response
+            val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+            val safeLogDelta = actualDelta.coerceIn(-MAX_COINS, MAX_COINS)
+            db.collection("admin_logs").document(logId).set(
+                mapOf(
+                    "adminUid" to adminUid,
+                    "targetUserId" to targetId,
+                    "targetNickname" to target.nickname.take(30),
+                    "deltaCoins" to safeLogDelta,
+                    "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).addOnFailureListener { e ->
                 handleFirestoreError(e, OperationType.CREATE, "admin_logs")
             }
             Result.success(newCoins)

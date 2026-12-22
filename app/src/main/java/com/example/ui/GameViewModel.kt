@@ -135,6 +135,7 @@ class GameViewModel(
 
     private val _pendingWeaponOverride = MutableStateFlow<String?>(null)
     private val _pendingArmorOverride = MutableStateFlow<String?>(null)
+    private val _pendingCoinsOverride = MutableStateFlow<Long?>(null)
     private val _pendingEquippedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _pendingQtyDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
 
@@ -237,12 +238,14 @@ class GameViewModel(
                     unwrapAndLog(error, "Не удалось загрузить профиль")
                 },
             _pendingWeaponOverride,
-            _pendingArmorOverride
-        ) { remote, wOver, aOver ->
+            _pendingArmorOverride,
+            _pendingCoinsOverride
+        ) { remote, wOver, aOver, cOver ->
             remote?.let { p ->
                 p.copy(
                     equippedWeaponId = wOver ?: p.equippedWeaponId,
-                    equippedArmorId = aOver ?: p.equippedArmorId
+                    equippedArmorId = aOver ?: p.equippedArmorId,
+                    coins = cOver ?: p.coins
                 )
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
@@ -1452,50 +1455,90 @@ class GameViewModel(
     }
 
     fun adminChangeCoins(target: PlayerProfile, delta: Long, reason: String) {
-        if (_coinActionBusy.value) return
+        val targetId = target.userId.ifBlank { target.docId }
+        if (targetId.isBlank()) {
+            _coinActionStatus.value = CoinActionStatus(false, "Не найден ID игрока")
+            return
+        }
+        val baseCoins = (
+            _inspectedPlayer.value?.takeIf { it.profile.userId == targetId || it.profile.docId == targetId }?.profile?.coins
+                ?: _adminPlayers.value.firstOrNull { it.userId == targetId || it.docId == targetId }?.coins
+                ?: target.coins
+            ).coerceIn(0L, GameRepository.MAX_COINS)
+        val safeDelta = delta.coerceIn(-GameRepository.MAX_COINS, GameRepository.MAX_COINS)
+        if (safeDelta > 0L && baseCoins >= GameRepository.MAX_COINS) {
+            _coinActionStatus.value = CoinActionStatus(false, "Достигнут макс. баланс: 1 000 000 000 🪙")
+            return
+        }
+        if (safeDelta < 0L && baseCoins <= 0L) {
+            _coinActionStatus.value = CoinActionStatus(false, "Баланс игрока уже 0 🪙")
+            return
+        }
+
+        val newCoins = (baseCoins + safeDelta).coerceIn(0L, GameRepository.MAX_COINS)
+        val actualDelta = newCoins - baseCoins
+        val sign = if (actualDelta >= 0L) "+" else ""
+        val isSelf = targetId == currentUserId
+
+        // Apply immediately in UI & profile so coins show up without waiting for server ACK
+        _inspectedPlayer.value = _inspectedPlayer.value?.let {
+            if (it.profile.userId == targetId || it.profile.docId == targetId) {
+                it.copy(profile = it.profile.copy(coins = newCoins))
+            } else it
+        }
+        _adminPlayers.value = _adminPlayers.value.map {
+            if (it.userId == targetId || it.docId == targetId) it.copy(coins = newCoins) else it
+        }.sortedByDescending { it.coins }
+        if (isSelf) {
+            _pendingCoinsOverride.value = newCoins
+        }
+        _coinActionBusy.value = false
+        _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Баланс: $newCoins 🪙")
+        showMessage("Баланс ${target.nickname}: $newCoins 🪙")
+
+        val writeTarget = target.copy(coins = baseCoins)
         viewModelScope.launch {
-            _coinActionBusy.value = true
-            _coinActionStatus.value = null
-            try {
-                val res = withTimeoutOrNull(20_000L) {
-                    repository.adminAdjustCoins(target, delta, reason)
+            val res = withTimeoutOrNull(15_000L) {
+                repository.adminAdjustCoins(writeTarget, safeDelta, reason)
+            }
+            if (res == null) {
+                // Keep applied value; Firestore offline queue delivers when connection responds
+                _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Сохранено (ждёт связи)")
+            } else if (res.isSuccess) {
+                val syncedCoins = res.getOrDefault(newCoins)
+                if (isSelf && _pendingCoinsOverride.value == newCoins) {
+                    _pendingCoinsOverride.value = null
                 }
-                if (res == null) {
-                    val timeoutMsg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут 20с")
-                    _coinActionStatus.value = CoinActionStatus(false, timeoutMsg)
-                    showMessage(timeoutMsg)
-                } else if (res.isSuccess) {
-                    val updatedCoins = res.getOrDefault(target.coins)
-                    val targetId = target.userId.ifBlank { target.docId }
-                    val actualDelta = updatedCoins - target.coins
-                    val sign = if (actualDelta >= 0L) "+" else ""
-                    val msg = if (actualDelta == 0L) {
-                        "Баланс без изменений: $updatedCoins 🪙"
-                    } else {
-                        "✓ $sign$actualDelta 🪙 • Баланс: $updatedCoins 🪙"
+                _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                    if ((it.profile.userId == targetId || it.profile.docId == targetId) && it.profile.coins == newCoins) {
+                        it.copy(profile = it.profile.copy(coins = syncedCoins))
+                    } else it
+                }
+                // Refresh logs quietly in background without blocking or clearing current balance
+                val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
+                if (lRes != null && lRes.isSuccess) {
+                    _adminLogs.value = lRes.getOrDefault(emptyList())
+                }
+            } else {
+                val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                if (rawMsg.startsWith("UNAVAILABLE:")) {
+                    _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Сохранено (ждёт связи)")
+                } else {
+                    // Roll back only if no newer coin tap replaced this value
+                    if (isSelf && _pendingCoinsOverride.value == newCoins) {
+                        _pendingCoinsOverride.value = null
                     }
-                    _coinActionStatus.value = CoinActionStatus(true, msg)
-                    showMessage("Баланс ${target.nickname}: $updatedCoins 🪙")
                     _inspectedPlayer.value = _inspectedPlayer.value?.let {
-                        if (it.profile.userId == target.userId) it.copy(profile = it.profile.copy(coins = updatedCoins))
-                        else it
+                        if ((it.profile.userId == targetId || it.profile.docId == targetId) && it.profile.coins == newCoins) {
+                            it.copy(profile = it.profile.copy(coins = baseCoins))
+                        } else it
                     }
                     _adminPlayers.value = _adminPlayers.value.map {
-                        if (it.userId == targetId || it.docId == targetId) it.copy(coins = updatedCoins) else it
+                        if ((it.userId == targetId || it.docId == targetId) && it.coins == newCoins) it.copy(coins = baseCoins) else it
                     }.sortedByDescending { it.coins }
-                    refreshAdminData()
-                } else {
-                    val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
-                    val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
-                        NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
-                    } else {
-                        rawMsg
-                    }
-                    _coinActionStatus.value = CoinActionStatus(false, errMsg)
-                    showMessage(errMsg)
+                    _coinActionStatus.value = CoinActionStatus(false, rawMsg)
+                    showMessage(rawMsg)
                 }
-            } finally {
-                _coinActionBusy.value = false
             }
         }
     }
