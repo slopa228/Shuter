@@ -133,6 +133,7 @@ fun MapsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(if (isCurrent) 2.dp else 1.dp, if (isCurrent) accent else SlateBorder, RoundedCornerShape(12.dp))
+                        .clickable { onSelectMap(map.id) }
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

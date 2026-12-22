@@ -739,52 +739,60 @@ class GameViewModel(
         }
     }
 
+    private var mapSwitchJob: Job? = null
+
     fun switchMap(mapId: String) {
         val oldMap = _selectedMapId.value
         val mapDef = GameCatalog.mapById(mapId)
         val profile = profileState.value ?: PlayerProfile(userId = currentUserId)
         presenceJob?.cancel()
+        mapSwitchJob?.cancel()
         _mapResetSecondsLeft.value = mapRestartIntervalSec
+        _selectedMapId.value = mapId
+        gameEngine.loadMap(mapDef, profile)
+        updateExplorationProgress()
+        _currentScreen.value = AppScreen.PLAY
+        showMessage("Карта: ${mapDef.name}")
         if (offlineStore != null) {
-            _selectedMapId.value = mapId
-            gameEngine.loadMap(mapDef, profile)
-            updateExplorationProgress()
-            _currentScreen.value = AppScreen.PLAY
             return
         }
-        viewModelScope.launch {
-            if (oldMap != mapId) repository.removePlayerPresence(oldMap)
-            _selectedMapId.value = mapId
+        mapSwitchJob = viewModelScope.launch {
+            if (oldMap != mapId) {
+                withTimeoutOrNull(2_000L) { repository.removePlayerPresence(oldMap) }
+            }
             withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(mapId) }
-            gameEngine.loadMap(mapDef, profile)
-            updateExplorationProgress()
-            repository.postRoomEvent(mapId, profile.nickname, "JOIN", mapDef.playerSpawnX, mapDef.playerSpawnY, 0f, profile.equippedWeaponId, "${profile.nickname} вошёл на карту")
-            _currentScreen.value = AppScreen.PLAY
+            withTimeoutOrNull(2_500L) {
+                repository.postRoomEvent(
+                    mapId,
+                    profile.nickname,
+                    "JOIN",
+                    mapDef.playerSpawnX,
+                    mapDef.playerSpawnY,
+                    0f,
+                    profile.equippedWeaponId,
+                    "${profile.nickname} вошёл на карту"
+                )
+            }
         }
     }
 
     fun resetCurrentRoom(auto: Boolean = false) {
         val mapId = _selectedMapId.value
+        val p = offlineStore?.profile?.value ?: profileState.value ?: PlayerProfile(userId = currentUserId)
         _mapResetSecondsLeft.value = mapRestartIntervalSec
         val msg = if (auto) {
             "Карта перезапущена (таймер 5 мин): сундуки и босс обновлены!"
         } else {
             "Карта обновлена: сундуки и босс снова активны!"
         }
+        gameEngine.loadMap(GameCatalog.mapById(mapId), p)
+        updateExplorationProgress()
+        showMessage(msg)
         if (offlineStore != null) {
-            gameEngine.loadMap(GameCatalog.mapById(mapId), offlineStore.profile.value)
-            showMessage(msg)
             return
         }
         viewModelScope.launch {
-            val res = repository.resetRoomChestsAndBoss(mapId)
-            if (res.isSuccess) {
-                val p = profileState.value ?: PlayerProfile(userId = currentUserId)
-                gameEngine.loadMap(GameCatalog.mapById(mapId), p)
-                showMessage(msg)
-            } else if (!auto) {
-                showMessage("Не удалось обновить карту")
-            }
+            withTimeoutOrNull(3_500L) { repository.resetRoomChestsAndBoss(mapId) }
         }
     }
 

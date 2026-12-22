@@ -261,6 +261,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
         enemies.clear()
         bullets.clear()
         particles.clear()
+        decals.clear()
         floatingTexts.clear()
         worldPings.clear()
         ultCooldown = 0f
@@ -395,13 +396,14 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     fun applyRemoteChests(remote: List<RoomChest>) {
-        if (remote.isEmpty()) return
+        val matching = remote.filter { it.mapId == mapDef.id }
+        if (matching.isEmpty()) return
         chests.clear()
-        chests.addAll(remote)
+        chests.addAll(matching)
     }
 
     fun applyRemoteBoss(remote: RoomBoss?) {
-        if (remote == null) return
+        if (remote == null || remote.mapId != mapDef.id) return
         // Prefer lower HP (shared co-op damage) or respawn when remote is alive & local was dead
         if (!remote.alive && boss.alive) {
             boss.hp = 0
