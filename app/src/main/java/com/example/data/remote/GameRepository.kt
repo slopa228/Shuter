@@ -804,16 +804,25 @@ class GameRepository(private val db: FirebaseFirestore) {
         reason: String
     ): Result<Long> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val targetId = target.userId.ifBlank { target.docId }
+        if (targetId.isBlank()) {
+            return Result.failure(IllegalStateException("Не найден ID игрока"))
+        }
         return try {
-            val targetRef = db.collection("players").document(target.userId)
+            val targetRef = db.collection("players").document(targetId)
             val freshSnap = targetRef.get().await()
-            val currentCoins = (freshSnap.getLong("coins") ?: target.coins).coerceIn(0L, 10_000_000L)
-            val newCoins = (currentCoins + delta).coerceIn(0L, 10_000_000L)
-            val actualDelta = newCoins - currentCoins
-            if (delta > 0L && currentCoins >= 10_000_000L) {
-                return Result.failure(IllegalStateException("Достигнут макс. баланс: 10 000 000 🪙"))
+            if (!freshSnap.exists()) {
+                return Result.failure(IllegalStateException("Профиль игрока не найден в базе"))
             }
-            if (delta < 0L && currentCoins <= 0L) {
+            val currentCoins = ((freshSnap.get("coins") as? Number)?.toLong() ?: target.coins)
+                .coerceIn(0L, MAX_COINS)
+            val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
+            val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
+            val actualDelta = newCoins - currentCoins
+            if (safeDelta > 0L && currentCoins >= MAX_COINS) {
+                return Result.failure(IllegalStateException("Достигнут макс. баланс: 1 000 000 000 🪙"))
+            }
+            if (safeDelta < 0L && currentCoins <= 0L) {
                 return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
             }
             targetRef.update(
@@ -825,11 +834,11 @@ class GameRepository(private val db: FirebaseFirestore) {
             // Keep balance update successful even if audit log write hits a rule cap or transient issue
             try {
                 val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-                val safeLogDelta = actualDelta.coerceIn(-10_000_000L, 10_000_000L)
+                val safeLogDelta = actualDelta.coerceIn(-MAX_COINS, MAX_COINS)
                 db.collection("admin_logs").document(logId).set(
                     mapOf(
                         "adminUid" to adminUid,
-                        "targetUserId" to target.userId,
+                        "targetUserId" to targetId,
                         "targetNickname" to target.nickname.take(30),
                         "deltaCoins" to safeLogDelta,
                         "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
@@ -844,8 +853,19 @@ class GameRepository(private val db: FirebaseFirestore) {
             Result.success(newCoins)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$targetId")
+            val msg = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Нет прав на изменение баланса (PERMISSION_DENIED). Перезайдите в аккаунт владельца."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "Нет связи с сервером Firestore (UNAVAILABLE). Проверьте интернет."
+                else ->
+                    "Ошибка сервера (${e.code}): ${e.localizedMessage ?: "неизвестная ошибка"}"
+            }
+            Result.failure(IllegalStateException(msg, e))
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "players/${target.userId}")
+            handleFirestoreError(e, OperationType.UPDATE, "players/$targetId")
             Result.failure(e)
         }
     }
@@ -1312,5 +1332,6 @@ class GameRepository(private val db: FirebaseFirestore) {
 
     companion object {
         const val BOOTSTRAP_ADMIN_EMAIL = "ognenuidrakon@gmail.com"
+        const val MAX_COINS = 1_000_000_000L
     }
 }

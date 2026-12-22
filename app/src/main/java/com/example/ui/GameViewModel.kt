@@ -66,6 +66,11 @@ data class AdminPlayerDetails(
     val isTargetAdmin: Boolean = false
 )
 
+data class CoinActionStatus(
+    val isSuccess: Boolean,
+    val message: String
+)
+
 data class OwnerPowersState(
     val pvpAutoAim: Boolean = false,
     val wallbang: Boolean = false,
@@ -125,6 +130,12 @@ class GameViewModel(
 
     private val _inspectedPlayer = MutableStateFlow<AdminPlayerDetails?>(null)
     val inspectedPlayer: StateFlow<AdminPlayerDetails?> = _inspectedPlayer.asStateFlow()
+
+    private val _coinActionBusy = MutableStateFlow(false)
+    val coinActionBusy: StateFlow<Boolean> = _coinActionBusy.asStateFlow()
+
+    private val _coinActionStatus = MutableStateFlow<CoinActionStatus?>(null)
+    val coinActionStatus: StateFlow<CoinActionStatus?> = _coinActionStatus.asStateFlow()
 
     private val _cameraZoom = MutableStateFlow(0.95f)
     val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
@@ -1193,6 +1204,8 @@ class GameViewModel(
     }
 
     fun inspectPlayer(player: PlayerProfile) {
+        _coinActionBusy.value = false
+        _coinActionStatus.value = null
         viewModelScope.launch {
             val priv = repository.adminFetchPrivateInfo(player.userId)
             val inv = repository.adminFetchPlayerInventory(player.userId)
@@ -1203,21 +1216,51 @@ class GameViewModel(
     }
 
     fun closeInspector() {
+        _coinActionBusy.value = false
+        _coinActionStatus.value = null
         _inspectedPlayer.value = null
     }
 
     fun adminChangeCoins(target: PlayerProfile, delta: Long, reason: String) {
+        if (_coinActionBusy.value) return
         viewModelScope.launch {
-            val res = repository.adminAdjustCoins(target, delta, reason)
-            if (res.isSuccess) {
-                val updatedCoins = res.getOrDefault(target.coins)
-                showMessage("Баланс ${target.nickname}: $updatedCoins🪙")
-                _inspectedPlayer.value = _inspectedPlayer.value?.let {
-                    it.copy(profile = it.profile.copy(coins = updatedCoins))
+            _coinActionBusy.value = true
+            _coinActionStatus.value = null
+            try {
+                val res = withTimeoutOrNull(12_000L) {
+                    repository.adminAdjustCoins(target, delta, reason)
                 }
-                refreshAdminData()
-            } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс")
+                if (res == null) {
+                    val timeoutMsg = "Сервер не отвечает (таймаут). Проверьте интернет и повторите."
+                    _coinActionStatus.value = CoinActionStatus(false, timeoutMsg)
+                    showMessage(timeoutMsg)
+                } else if (res.isSuccess) {
+                    val updatedCoins = res.getOrDefault(target.coins)
+                    val targetId = target.userId.ifBlank { target.docId }
+                    val actualDelta = updatedCoins - target.coins
+                    val sign = if (actualDelta >= 0L) "+" else ""
+                    val msg = if (actualDelta == 0L) {
+                        "Баланс без изменений: $updatedCoins 🪙"
+                    } else {
+                        "✓ $sign$actualDelta 🪙 • Баланс: $updatedCoins 🪙"
+                    }
+                    _coinActionStatus.value = CoinActionStatus(true, msg)
+                    showMessage("Баланс ${target.nickname}: $updatedCoins 🪙")
+                    _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                        if (it.profile.userId == target.userId) it.copy(profile = it.profile.copy(coins = updatedCoins))
+                        else it
+                    }
+                    _adminPlayers.value = _adminPlayers.value.map {
+                        if (it.userId == targetId || it.docId == targetId) it.copy(coins = updatedCoins) else it
+                    }.sortedByDescending { it.coins }
+                    refreshAdminData()
+                } else {
+                    val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                    _coinActionStatus.value = CoinActionStatus(false, errMsg)
+                    showMessage(errMsg)
+                }
+            } finally {
+                _coinActionBusy.value = false
             }
         }
     }

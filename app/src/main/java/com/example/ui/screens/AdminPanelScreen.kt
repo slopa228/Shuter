@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.PlayerProfile
 import com.example.ui.AdminPlayerDetails
+import com.example.ui.CoinActionStatus
 import com.example.ui.OwnerPowersState
 import com.example.ui.components.PixelCharacterPreview
 import com.example.ui.theme.AmberGold
@@ -87,6 +88,8 @@ fun AdminPanelScreen(
     logs: List<AdminAuditLog>,
     isLoading: Boolean,
     inspected: AdminPlayerDetails?,
+    coinActionBusy: Boolean = false,
+    coinActionStatus: CoinActionStatus? = null,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onInspect: (PlayerProfile) -> Unit,
@@ -500,21 +503,21 @@ fun AdminPanelScreen(
                 ) {
                     Text("UID: ${target.userId}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     Text("Email: ${inspected.privateInfo?.email ?: "Скрыт"}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
-                    Text("Баланс: ${target.coins} / 10 000 000 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+                    Text("Баланс: ${formatCoins(target.coins)} / 1 000 000 000 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
                     Text("Сундуки: ${target.chestsOpened} • Предметов: ${inspected.inventory.size}", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     Text("Улучшения: HP ${target.hpUpgrade} / Урон ${target.damageUpgrade} / Защ ${target.defenseUpgrade} / Скор ${target.speedUpgrade}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = coinAmountText,
-                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(8) },
+                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(9) },
                         label = { Text("Сумма монет") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("admin_coin_amount_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("1000" to "1К", "10000" to "10К", "100000" to "100К", "1000000" to "1М").forEach { (valStr, label) ->
+                        listOf("1000" to "1К", "10000" to "10К", "1000000" to "1М", "10000000" to "10М").forEach { (valStr, label) ->
                             OutlinedButton(
                                 onClick = { coinAmountText = valStr },
                                 shape = RoundedCornerShape(6.dp),
@@ -538,7 +541,7 @@ fun AdminPanelScreen(
                             onClick = {
                                 if (parsedAmt > 0L) onAdjustCoins(target, parsedAmt, reasonText)
                             },
-                            enabled = parsedAmt > 0L,
+                            enabled = parsedAmt > 0L && !coinActionBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
                             modifier = Modifier.weight(1f).height(48.dp).testTag("admin_give_coins_button")
                         ) {
@@ -548,11 +551,47 @@ fun AdminPanelScreen(
                             onClick = {
                                 if (parsedAmt > 0L) onAdjustCoins(target, -parsedAmt, reasonText)
                             },
-                            enabled = parsedAmt > 0L,
+                            enabled = parsedAmt > 0L && !coinActionBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = DangerCrimson, contentColor = Color.White),
                             modifier = Modifier.weight(1f).height(48.dp).testTag("admin_take_coins_button")
                         ) {
                             Text("ЗАБРАТЬ -", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
+                    if (coinActionBusy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = ElectricCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                "Обновление баланса на сервере...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ElectricCyan
+                            )
+                        }
+                    }
+                    if (coinActionStatus != null) {
+                        val accent = if (coinActionStatus.isSuccess) EmeraldHp else DangerCrimson
+                        Surface(
+                            color = accent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .testTag("admin_coin_status_banner")
+                        ) {
+                            Text(
+                                text = coinActionStatus.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
                         }
                     }
                     val isOwnerAccount = inspected.privateInfo?.email == "ognenuidrakon@gmail.com"
@@ -605,6 +644,14 @@ private fun AdminStatBox(label: String, value: String, accent: Color, modifier: 
             Text(value, style = MaterialTheme.typography.labelLarge, color = accent, maxLines = 1)
         }
     }
+}
+
+private fun formatCoins(value: Long): String {
+    val s = value.toString()
+    val neg = s.startsWith("-")
+    val digits = if (neg) s.substring(1) else s
+    val grouped = digits.reversed().chunked(3).joinToString(" ").reversed()
+    return if (neg) "-$grouped" else grouped
 }
 
 @Composable

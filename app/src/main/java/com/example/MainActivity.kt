@@ -185,6 +185,8 @@ private fun AuthenticatedGameHost(
     val adminLogs by viewModel.adminLogs.collectAsStateWithLifecycle()
     val adminLoading by viewModel.adminLoading.collectAsStateWithLifecycle()
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
+    val coinActionBusy by viewModel.coinActionBusy.collectAsStateWithLifecycle()
+    val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
     val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
@@ -343,6 +345,8 @@ private fun AuthenticatedGameHost(
                     logs = adminLogs,
                     isLoading = adminLoading,
                     inspected = inspected,
+                    coinActionBusy = coinActionBusy,
+                    coinActionStatus = coinActionStatus,
                     onBack = { viewModel.navigateBackFromHub() },
                     onRefresh = { viewModel.refreshAdminData() },
                     onInspect = { viewModel.inspectPlayer(it) },

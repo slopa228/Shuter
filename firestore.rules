@@ -47,7 +47,7 @@ service cloud.firestore {
         data.hairStyle is int && data.hairStyle >= 0 && data.hairStyle <= 5 &&
         isValidHex(data.hairColor) &&
         isValidHex(data.outfitColor) &&
-        data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+        data.coins is int && data.coins >= 0 && data.coins <= 1000000000 &&
         data.level is int && data.level >= 1 && data.level <= 999 &&
         data.xp is int && data.xp >= 0 && data.xp <= 100000000 &&
         data.hpUpgrade is int && data.hpUpgrade >= 0 && data.hpUpgrade <= 10 &&
@@ -152,7 +152,7 @@ service cloud.firestore {
       return data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
         data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
         data.targetNickname is string && data.targetNickname.size() <= 30 &&
-        data.deltaCoins is int && data.deltaCoins >= -10000000 && data.deltaCoins <= 10000000 &&
+        data.deltaCoins is int && data.deltaCoins >= -1000000000 && data.deltaCoins <= 1000000000 &&
         data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
         isValidTimestamp(data.createdAt);
     }
@@ -215,13 +215,17 @@ service cloud.firestore {
         incoming().banned == false &&
         isValidPlayerProfile(incoming());
 
-      allow update: if isValidId(userId) && isSignedIn() && isValidPlayerProfile(incoming()) && (
+      allow update: if isValidId(userId) && isSignedIn() && (
         (isAdmin() &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          incoming().coins is int && incoming().coins >= 0 && incoming().coins <= 1000000000 &&
+          incoming().role in ['player', 'admin'] &&
+          incoming().banned is bool &&
+          isValidTimestamp(incoming().updatedAt) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'role', 'banned', 'updatedAt'])
         ) ||
-        (isOwner(userId) &&
+        (isOwner(userId) && isValidPlayerProfile(incoming()) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
           incoming().role == existing().role &&
