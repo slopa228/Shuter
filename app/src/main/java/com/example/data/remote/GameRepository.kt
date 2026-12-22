@@ -316,36 +316,60 @@ class GameRepository(private val db: FirebaseFirestore) {
         equip: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        if (item.docId.isBlank()) {
+            return Result.failure(IllegalStateException("Некорректный ID предмета"))
+        }
         return try {
-            val batch = db.batch()
+            ensureNetworkEnabled()
             val playerRef = db.collection("players").document(uid)
             val invCol = playerRef.collection("inventory")
 
+            val targetField: String
+            val targetValue: String
+            val fallbackStarterDoc = if (item.category == "WEAPON" && !equip) {
+                currentInventory.firstOrNull { it.category == "WEAPON" && it.itemDefId == "rusty_pistol" && it.docId.isNotBlank() }
+            } else {
+                null
+            }
+
             if (item.category == "WEAPON") {
-                if (equip) {
-                    currentInventory.filter { it.category == "WEAPON" && it.equipped && it.docId != item.docId }.forEach {
-                        batch.update(invCol.document(it.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
-                    }
-                    batch.update(invCol.document(item.docId), mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
-                    batch.update(playerRef, mapOf("equippedWeaponId" to item.itemDefId, "updatedAt" to FieldValue.serverTimestamp()))
-                } else {
-                    // Always keep starter pistol equipped if unequipping current weapon
-                    batch.update(invCol.document(item.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
-                    batch.update(playerRef, mapOf("equippedWeaponId" to "rusty_pistol", "updatedAt" to FieldValue.serverTimestamp()))
-                }
+                targetField = "equippedWeaponId"
+                targetValue = if (equip) item.itemDefId else "rusty_pistol"
             } else if (item.category == "ARMOR") {
-                if (equip) {
-                    currentInventory.filter { it.category == "ARMOR" && it.equipped && it.docId != item.docId }.forEach {
+                targetField = "equippedArmorId"
+                targetValue = if (equip) item.itemDefId else ""
+            } else {
+                return Result.success(Unit)
+            }
+
+            try {
+                val batch = db.batch()
+                currentInventory
+                    .filter { it.category == item.category && it.docId.isNotBlank() && it.docId != item.docId && it.docId != fallbackStarterDoc?.docId && it.equipped }
+                    .forEach {
                         batch.update(invCol.document(it.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
                     }
-                    batch.update(invCol.document(item.docId), mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
-                    batch.update(playerRef, mapOf("equippedArmorId" to item.itemDefId, "updatedAt" to FieldValue.serverTimestamp()))
+                batch.update(invCol.document(item.docId), mapOf("equipped" to equip, "updatedAt" to FieldValue.serverTimestamp()))
+                if (fallbackStarterDoc != null && fallbackStarterDoc.docId != item.docId) {
+                    batch.update(invCol.document(fallbackStarterDoc.docId), mapOf("equipped" to true, "updatedAt" to FieldValue.serverTimestamp()))
+                }
+                batch.update(playerRef, mapOf(targetField to targetValue, "updatedAt" to FieldValue.serverTimestamp()))
+                batch.commit().await()
+            } catch (batchErr: FirebaseFirestoreException) {
+                if (batchErr.code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                    batchErr.code == FirebaseFirestoreException.Code.INVALID_ARGUMENT
+                ) {
+                    // Fallback if a stale inventory item broke the batch: update profile & target item directly
+                    playerRef.update(mapOf(targetField to targetValue, "updatedAt" to FieldValue.serverTimestamp())).await()
+                    try {
+                        invCol.document(item.docId)
+                            .update(mapOf("equipped" to equip, "updatedAt" to FieldValue.serverTimestamp())).await()
+                    } catch (_: Exception) {
+                    }
                 } else {
-                    batch.update(invCol.document(item.docId), mapOf("equipped" to false, "updatedAt" to FieldValue.serverTimestamp()))
-                    batch.update(playerRef, mapOf("equippedArmorId" to "", "updatedAt" to FieldValue.serverTimestamp()))
+                    throw batchErr
                 }
             }
-            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -357,14 +381,30 @@ class GameRepository(private val db: FirebaseFirestore) {
 
     suspend fun consumeItem(item: InventoryItem): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        if (item.docId.isBlank()) {
+            return Result.failure(IllegalStateException("Некорректный ID предмета"))
+        }
         val docRef = db.collection("players").document(uid).collection("inventory").document(item.docId)
         return try {
-            if (item.quantity <= 1L) {
-                docRef.delete().await()
-            } else {
-                docRef.update(
-                    mapOf("quantity" to item.quantity - 1L, "updatedAt" to FieldValue.serverTimestamp())
-                ).await()
+            ensureNetworkEnabled()
+            val action: suspend () -> Unit = {
+                if (item.quantity <= 1L) {
+                    docRef.delete().await()
+                } else {
+                    docRef.update(
+                        mapOf("quantity" to (item.quantity - 1L).coerceAtLeast(0L), "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                }
+            }
+            try {
+                action()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    ensureNetworkEnabled()
+                    action()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -389,13 +429,25 @@ class GameRepository(private val db: FirebaseFirestore) {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
         if (currentProfile.coins < price) return Result.failure(IllegalStateException("Недостаточно монет"))
         return try {
-            db.collection("players").document(uid).update(
+            ensureNetworkEnabled()
+            val playerRef = db.collection("players").document(uid)
+            playerRef.update(
                 mapOf(
                     "coins" to (currentProfile.coins - price),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            addInventoryItem(itemDefId, name, category, rarity, damage, defense, bonusHp, quantity = 1, equipped = false)
+            val addRes = addInventoryItem(itemDefId, name, category, rarity, damage, defense, bonusHp, quantity = 1, equipped = false)
+            if (addRes.isFailure) {
+                // Refund coins if adding to inventory failed
+                try {
+                    playerRef.update(
+                        mapOf("coins" to currentProfile.coins, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                } catch (_: Exception) {
+                }
+                return addRes
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -777,6 +829,7 @@ class GameRepository(private val db: FirebaseFirestore) {
     // --- ADMIN PANEL OPERATIONS (SERVER-VERIFIED VIA firestore.rules) ---
     suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
         return try {
+            ensureNetworkEnabled()
             val snap = db.collection("players").get().await()
             val list = snap.toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
                 .sortedByDescending { it.coins }
@@ -786,6 +839,18 @@ class GameRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "players")
             Result.failure(e)
+        }
+    }
+
+    suspend fun adminFetchCachedPlayers(): List<PlayerProfile> {
+        return try {
+            db.collection("players").get(Source.CACHE).await()
+                .toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.coins }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -983,7 +1048,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         return try {
             val existing = currentInventory.firstOrNull { it.itemDefId == w.id }
             if (existing == null) {
-                addInventoryItem(
+                val addRes = addInventoryItem(
                     itemDefId = w.id,
                     name = w.name,
                     category = "WEAPON",
@@ -994,6 +1059,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                     quantity = 1,
                     equipped = false
                 )
+                if (addRes.isFailure) return addRes
             }
             val col = db.collection("players").document(uid).collection("inventory")
             val snap = col.whereEqualTo("itemDefId", w.id).get().await()
@@ -1117,7 +1183,8 @@ class GameRepository(private val db: FirebaseFirestore) {
         if (recipientUid == uid) return Result.failure(IllegalArgumentException("Нельзя отправить подарок себе"))
         if (medkitItem == null || medkitItem.quantity < 1L) return Result.failure(IllegalStateException("Нет аптечек для подарка"))
         return try {
-            consumeItem(medkitItem)
+            val consumeRes = consumeItem(medkitItem)
+            if (consumeRes.isFailure) return consumeRes
             val giftId = "gift_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(5)}"
             db.collection("gifts").document(giftId).set(
                 mapOf(

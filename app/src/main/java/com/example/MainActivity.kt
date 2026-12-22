@@ -184,6 +184,7 @@ private fun AuthenticatedGameHost(
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
     val adminLogs by viewModel.adminLogs.collectAsStateWithLifecycle()
     val adminLoading by viewModel.adminLoading.collectAsStateWithLifecycle()
+    val adminError by viewModel.adminError.collectAsStateWithLifecycle()
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val coinActionBusy by viewModel.coinActionBusy.collectAsStateWithLifecycle()
     val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
@@ -202,7 +203,7 @@ private fun AuthenticatedGameHost(
 
     val profile = profileOrNull ?: PlayerProfile(userId = currentUserId, nickname = displayName.take(18))
     val medkitCount = remember(inventory) {
-        inventory.firstOrNull { it.itemDefId == "medkit_s" }?.quantity?.toInt() ?: 0
+        inventory.filter { it.itemDefId == "medkit_s" }.sumOf { it.quantity.toInt().coerceAtLeast(0) }
     }
 
     Box(
@@ -344,6 +345,7 @@ private fun AuthenticatedGameHost(
                     players = adminPlayers,
                     logs = adminLogs,
                     isLoading = adminLoading,
+                    errorMessage = adminError,
                     inspected = inspected,
                     coinActionBusy = coinActionBusy,
                     coinActionStatus = coinActionStatus,

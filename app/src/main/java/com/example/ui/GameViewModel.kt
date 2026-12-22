@@ -130,6 +130,14 @@ class GameViewModel(
     private val _adminLoading = MutableStateFlow(false)
     val adminLoading: StateFlow<Boolean> = _adminLoading.asStateFlow()
 
+    private val _adminError = MutableStateFlow<String?>(null)
+    val adminError: StateFlow<String?> = _adminError.asStateFlow()
+
+    private val _pendingWeaponOverride = MutableStateFlow<String?>(null)
+    private val _pendingArmorOverride = MutableStateFlow<String?>(null)
+    private val _pendingEquippedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val _pendingQtyDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
+
     private val _inspectedPlayer = MutableStateFlow<AdminPlayerDetails?>(null)
     val inspectedPlayer: StateFlow<AdminPlayerDetails?> = _inspectedPlayer.asStateFlow()
 
@@ -223,22 +231,44 @@ class GameViewModel(
     val profileState: StateFlow<PlayerProfile?> = if (offlineStore != null) {
         offlineStore.profile
     } else {
-        repository.observePlayerProfile(currentUserId)
-            .catch { error ->
-                unwrapAndLog(error, "Не удалось загрузить профиль")
+        combine(
+            repository.observePlayerProfile(currentUserId)
+                .catch { error ->
+                    unwrapAndLog(error, "Не удалось загрузить профиль")
+                },
+            _pendingWeaponOverride,
+            _pendingArmorOverride
+        ) { remote, wOver, aOver ->
+            remote?.let { p ->
+                p.copy(
+                    equippedWeaponId = wOver ?: p.equippedWeaponId,
+                    equippedArmorId = aOver ?: p.equippedArmorId
+                )
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
     }
 
     val inventoryState: StateFlow<List<InventoryItem>> = if (offlineStore != null) {
         offlineStore.inventory
     } else {
-        repository.observeInventory(currentUserId)
-            .catch { error ->
-                unwrapAndLog(error, "Не удалось загрузить инвентарь")
-                emit(emptyList())
+        combine(
+            repository.observeInventory(currentUserId)
+                .catch { error ->
+                    unwrapAndLog(error, "Не удалось загрузить инвентарь")
+                    emit(emptyList())
+                },
+            _pendingEquippedOverrides,
+            _pendingQtyDeltas
+        ) { remote, eqOver, qtyDeltas ->
+            remote.mapNotNull { item ->
+                val nextQty = (item.quantity + (qtyDeltas[item.docId] ?: 0L)).coerceAtLeast(0L)
+                if (item.category == "CONSUMABLE" && nextQty <= 0L) null
+                else item.copy(
+                    quantity = nextQty,
+                    equipped = eqOver[item.docId] ?: item.equipped
+                )
             }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
 
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -491,6 +521,7 @@ class GameViewModel(
             }
             val defaultNick = userDisplayName.ifBlank { "Боец" }.take(18)
             _isOwner.value = repository.isOwnerAccount()
+            _isAdmin.value = _isOwner.value
             repository.ensureNetworkEnabled()
             val initRes = withTimeoutOrNull(10_000L) {
                 repository.ensurePlayerExists(defaultNick)
@@ -519,7 +550,11 @@ class GameViewModel(
 
             // Background non-blocking sync so launch is fast and never triggers false "bad network" toasts
             viewModelScope.launch {
-                _isAdmin.value = _isOwner.value || (withTimeoutOrNull(5_000L) { repository.checkAdminAccess() } ?: false)
+                val resolvedAdmin = _isOwner.value || (withTimeoutOrNull(5_000L) { repository.checkAdminAccess() } ?: false)
+                _isAdmin.value = resolvedAdmin
+                if (resolvedAdmin && _currentScreen.value == AppScreen.ADMIN && _adminPlayers.value.isEmpty()) {
+                    refreshAdminData()
+                }
                 withTimeoutOrNull(6_000L) { repository.updatePrivateLoginInfo() }
                 withTimeoutOrNull(6_000L) { repository.ensureRoomInitialized(_selectedMapId.value) }
                 withTimeoutOrNull(5_000L) { repository.syncLeaderboard(initialProfile, extrasState.value.bestWave) }
@@ -851,42 +886,169 @@ class GameViewModel(
     }
 
     fun equipOrUnequip(item: InventoryItem, equip: Boolean) {
+        if (item.category != "WEAPON" && item.category != "ARMOR") return
         if (offlineStore != null) {
             offlineStore.equipItem(item, equip)
+            profileState.value?.let { gameEngine.applyProfileStats(it) }
             showMessage(if (equip) "Экипировано: ${item.name}" else "Снято: ${item.name}")
             return
         }
+        val snapshotInv = inventoryState.value
+        val prevWeapon = _pendingWeaponOverride.value
+        val prevArmor = _pendingArmorOverride.value
+        val prevEqMap = _pendingEquippedOverrides.value
+
+        val newEqMap = prevEqMap.toMutableMap()
+        val starterPistol = snapshotInv.firstOrNull { it.category == "WEAPON" && it.itemDefId == "rusty_pistol" }
+        snapshotInv.filter { it.category == item.category && it.docId.isNotBlank() }.forEach {
+            newEqMap[it.docId] = when {
+                it.docId == item.docId -> equip
+                item.category == "WEAPON" && !equip && starterPistol != null && it.docId == starterPistol.docId -> true
+                else -> false
+            }
+        }
+        _pendingEquippedOverrides.value = newEqMap
+        val targetWeaponId = if (equip) item.itemDefId else "rusty_pistol"
+        val targetArmorId = if (equip) item.itemDefId else ""
+        if (item.category == "WEAPON") {
+            _pendingWeaponOverride.value = targetWeaponId
+        } else {
+            _pendingArmorOverride.value = targetArmorId
+        }
+        profileState.value?.let { p ->
+            gameEngine.applyProfileStats(
+                p.copy(
+                    equippedWeaponId = if (item.category == "WEAPON") targetWeaponId else p.equippedWeaponId,
+                    equippedArmorId = if (item.category == "ARMOR") targetArmorId else p.equippedArmorId
+                )
+            )
+        }
+        showMessage(if (equip) "Экипировано: ${item.name}" else "Снято: ${item.name}")
+
         viewModelScope.launch {
-            val res = repository.equipItem(inventoryState.value, item, equip)
-            if (res.isSuccess) {
-                showMessage(if (equip) "Экипировано: ${item.name}" else "Снято: ${item.name}")
+            val res = withTimeoutOrNull(12_000L) {
+                repository.equipItem(snapshotInv, item, equip)
+            }
+            if (res == null) {
+                showMessage("Сохранено локально (нет ответа сервера)")
+            } else if (res.isSuccess) {
+                // Only clear overrides if a newer tap hasn't superseded this item
+                if (item.category == "WEAPON" && _pendingWeaponOverride.value == targetWeaponId) {
+                    val affectedIds = snapshotInv.filter { it.category == "WEAPON" }.map { it.docId }.toSet()
+                    _pendingEquippedOverrides.value = _pendingEquippedOverrides.value - affectedIds
+                    _pendingWeaponOverride.value = null
+                } else if (item.category == "ARMOR" && _pendingArmorOverride.value == targetArmorId) {
+                    val affectedIds = snapshotInv.filter { it.category == "ARMOR" }.map { it.docId }.toSet()
+                    _pendingEquippedOverrides.value = _pendingEquippedOverrides.value - affectedIds
+                    _pendingArmorOverride.value = null
+                }
             } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка экипировки")
+                val err = res.exceptionOrNull()
+                val fsCode = (err as? FirebaseFirestoreException)?.code
+                if (fsCode == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    showMessage("Экипировано локально — синхронизируется при связи")
+                } else {
+                    if (item.category == "WEAPON" && _pendingWeaponOverride.value == targetWeaponId) {
+                        _pendingWeaponOverride.value = prevWeapon
+                        _pendingEquippedOverrides.value = prevEqMap
+                    } else if (item.category == "ARMOR" && _pendingArmorOverride.value == targetArmorId) {
+                        _pendingArmorOverride.value = prevArmor
+                        _pendingEquippedOverrides.value = prevEqMap
+                    }
+                    profileState.value?.let { p ->
+                        gameEngine.applyProfileStats(
+                            p.copy(
+                                equippedWeaponId = _pendingWeaponOverride.value ?: p.equippedWeaponId,
+                                equippedArmorId = _pendingArmorOverride.value ?: p.equippedArmorId
+                            )
+                        )
+                    }
+                    showMessage("Ошибка экипировки: ${err?.localizedMessage ?: "отказ сервера"}")
+                }
             }
         }
     }
 
     fun useConsumable(item: InventoryItem) {
         if (item.category != "CONSUMABLE") return
+        val def = GameCatalog.consumableById(item.itemDefId)
+        val addHp = def?.healHp ?: item.bonusHp.toInt()
+        val addArmor = def?.healArmor ?: item.defense.toInt()
+
+        if (!gameEngine.alive) {
+            showMessage("Нельзя использовать, пока персонаж повержен")
+            return
+        }
+        if (addHp > 0 && addArmor == 0 && gameEngine.hp >= gameEngine.maxHp) {
+            showMessage("Здоровье уже полное (${gameEngine.hp}/${gameEngine.maxHp}) — ${item.name} сохранён")
+            return
+        }
+        if (addArmor > 0 && addHp == 0) {
+            if (gameEngine.maxArmor <= 0) {
+                showMessage("Сначала наденьте броню — ${item.name} сохранён")
+                return
+            }
+            if (gameEngine.armor >= gameEngine.maxArmor) {
+                showMessage("Броня уже полная (${gameEngine.armor}/${gameEngine.maxArmor}) — ${item.name} сохранён")
+                return
+            }
+        }
+
         if (offlineStore != null) {
             val res = offlineStore.consumeItem(item)
             if (res.isSuccess) {
-                val def = GameCatalog.consumableById(item.itemDefId)
-                val addHp = def?.healHp ?: item.bonusHp.toInt()
-                val addArmor = def?.healArmor ?: item.defense.toInt()
                 gameEngine.healPlayer(addHp, addArmor)
-                showMessage("Использовано: ${item.name}")
+                val gain = buildString {
+                    if (addHp > 0) append("+$addHp HP")
+                    if (addHp > 0 && addArmor > 0) append(" ")
+                    if (addArmor > 0) append("+$addArmor щит")
+                }
+                showMessage("Использовано: ${item.name} ($gain)")
+            } else {
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Предмет закончился")
             }
             return
         }
+
+        // Apply heal and decrement immediately so UI and gameplay respond without waiting for server ACK
+        val prevDeltas = _pendingQtyDeltas.value
+        _pendingQtyDeltas.value = prevDeltas + (item.docId to ((prevDeltas[item.docId] ?: 0L) - 1L))
+        gameEngine.healPlayer(addHp, addArmor)
+        val gain = buildString {
+            if (addHp > 0) append("+$addHp HP")
+            if (addHp > 0 && addArmor > 0) append(" ")
+            if (addArmor > 0) append("+$addArmor щит")
+        }
+        showMessage("Использовано: ${item.name} ($gain)")
+
         viewModelScope.launch {
-            val res = repository.consumeItem(item)
-            if (res.isSuccess) {
-                val def = GameCatalog.consumableById(item.itemDefId)
-                val addHp = def?.healHp ?: item.bonusHp.toInt()
-                val addArmor = def?.healArmor ?: item.defense.toInt()
-                gameEngine.healPlayer(addHp, addArmor)
-                showMessage("Использовано: ${item.name}")
+            val res = withTimeoutOrNull(12_000L) {
+                repository.consumeItem(item)
+            }
+            if (res == null) {
+                // Keep local heal/consumption pending in Firestore offline queue
+                return@launch
+            } else if (res.isSuccess) {
+                val cur = _pendingQtyDeltas.value[item.docId] ?: 0L
+                val updated = cur + 1L
+                _pendingQtyDeltas.value = if (updated == 0L) {
+                    _pendingQtyDeltas.value - item.docId
+                } else {
+                    _pendingQtyDeltas.value + (item.docId to updated)
+                }
+            } else {
+                val err = res.exceptionOrNull()
+                val fsCode = (err as? FirebaseFirestoreException)?.code
+                if (fsCode != FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    val cur = _pendingQtyDeltas.value[item.docId] ?: 0L
+                    val updated = cur + 1L
+                    _pendingQtyDeltas.value = if (updated == 0L) {
+                        _pendingQtyDeltas.value - item.docId
+                    } else {
+                        _pendingQtyDeltas.value + (item.docId to updated)
+                    }
+                    showMessage("Ошибка расхода: ${err?.localizedMessage ?: "отказ сервера"}")
+                }
             }
         }
     }
@@ -1210,27 +1372,76 @@ class GameViewModel(
 
     // --- ADMIN ACTIONS ---
     fun refreshAdminData() {
-        if (!_isAdmin.value) return
+        if (!_isAdmin.value && !repository.isOwnerAccount()) return
+        if (repository.isOwnerAccount() && !_isAdmin.value) {
+            _isOwner.value = true
+            _isAdmin.value = true
+        }
         viewModelScope.launch {
             _adminLoading.value = true
-            val pRes = repository.adminFetchAllPlayers()
-            val lRes = repository.adminFetchAuditLogs()
-            if (pRes.isSuccess) _adminPlayers.value = pRes.getOrDefault(emptyList())
-            else showMessage("Доступ отклонён сервером: ${pRes.exceptionOrNull()?.localizedMessage}")
-            if (lRes.isSuccess) _adminLogs.value = lRes.getOrDefault(emptyList())
-            _adminLoading.value = false
+            _adminError.value = null
+            try {
+                val pRes = withTimeoutOrNull(15_000L) {
+                    repository.adminFetchAllPlayers()
+                }
+                if (pRes != null && pRes.isSuccess) {
+                    _adminPlayers.value = pRes.getOrDefault(emptyList())
+                    _adminError.value = null
+                } else {
+                    val cached = repository.adminFetchCachedPlayers()
+                    if (cached.isNotEmpty()) {
+                        _adminPlayers.value = cached
+                    }
+                    val errText = if (pRes == null) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут загрузки игроков")
+                    } else {
+                        val err = pRes.exceptionOrNull()
+                        val code = (err as? FirebaseFirestoreException)?.code
+                        if (code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                            NetworkDiagnostics.explainFirestoreFailure(appCtx, err.localizedMessage)
+                        } else {
+                            "Ошибка загрузки (${code ?: "ERR"}): ${err?.localizedMessage ?: "нет доступа"}"
+                        }
+                    }
+                    _adminError.value = errText
+                    showMessage(errText)
+                }
+                val lRes = withTimeoutOrNull(8_000L) {
+                    repository.adminFetchAuditLogs()
+                }
+                if (lRes != null && lRes.isSuccess) {
+                    _adminLogs.value = lRes.getOrDefault(emptyList())
+                }
+            } finally {
+                _adminLoading.value = false
+            }
         }
     }
 
     fun inspectPlayer(player: PlayerProfile) {
         _coinActionBusy.value = false
         _coinActionStatus.value = null
+        // Open inspector immediately with cached profile so slow network doesn't freeze the tap
+        _inspectedPlayer.value = AdminPlayerDetails(
+            player,
+            null,
+            emptyList(),
+            player.role == "admin" || player.userId == currentUserId && _isOwner.value
+        )
         viewModelScope.launch {
-            val priv = repository.adminFetchPrivateInfo(player.userId)
-            val inv = repository.adminFetchPlayerInventory(player.userId)
-            val isAdm = repository.adminIsUserAdmin(player.userId) ||
+            val priv = withTimeoutOrNull(8_000L) { repository.adminFetchPrivateInfo(player.userId) }
+            val inv = withTimeoutOrNull(8_000L) { repository.adminFetchPlayerInventory(player.userId) }.orEmpty()
+            val isAdm = withTimeoutOrNull(8_000L) { repository.adminIsUserAdmin(player.userId) } == true ||
                 priv?.email == GameRepository.BOOTSTRAP_ADMIN_EMAIL
-            _inspectedPlayer.value = AdminPlayerDetails(player, priv, inv, isAdm)
+            val currentInspected = _inspectedPlayer.value
+            if (currentInspected?.profile?.userId == player.userId) {
+                _inspectedPlayer.value = AdminPlayerDetails(
+                    currentInspected.profile,
+                    priv,
+                    inv,
+                    isAdm
+                )
+            }
         }
     }
 

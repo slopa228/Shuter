@@ -144,12 +144,14 @@ class OfflineGameStore(context: Context) {
         val curProfile = _profile.value
         when (item.category) {
             "WEAPON" -> {
+                val eqId = if (equip) item.itemDefId else "rusty_pistol"
                 for (i in list.indices) {
                     if (list[i].category == "WEAPON") {
-                        list[i] = list[i].copy(equipped = equip && list[i].docId == item.docId)
+                        list[i] = list[i].copy(
+                            equipped = if (equip) list[i].docId == item.docId else list[i].itemDefId == "rusty_pistol"
+                        )
                     }
                 }
-                val eqId = if (equip) item.itemDefId else "rusty_pistol"
                 persistInventory(list)
                 persistProfile(curProfile.copy(equippedWeaponId = eqId))
             }

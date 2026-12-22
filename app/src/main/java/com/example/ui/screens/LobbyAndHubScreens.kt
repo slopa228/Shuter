@@ -240,7 +240,7 @@ fun InventoryScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(items, key = { it.docId }) { item ->
+                items(items, key = { it.docId.ifBlank { "${it.itemDefId}_${it.category}" } }) { item ->
                     val rarity = enumValues<ItemRarity>().firstOrNull { it.name == item.rarity } ?: ItemRarity.COMMON
                     Surface(
                         color = SlateSurface,

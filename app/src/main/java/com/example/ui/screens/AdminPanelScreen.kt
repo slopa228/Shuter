@@ -87,6 +87,7 @@ fun AdminPanelScreen(
     players: List<PlayerProfile>,
     logs: List<AdminAuditLog>,
     isLoading: Boolean,
+    errorMessage: String? = null,
     inspected: AdminPlayerDetails?,
     coinActionBusy: Boolean = false,
     coinActionStatus: CoinActionStatus? = null,
@@ -279,16 +280,62 @@ fun AdminPanelScreen(
                     .testTag("admin_search_input")
             )
 
+            if (!errorMessage.isNullOrBlank()) {
+                Surface(
+                    color = DangerCrimson.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .border(1.dp, DangerCrimson.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(errorMessage, style = MaterialTheme.typography.bodyMedium, color = DangerCrimson)
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("ПОВТОРИТЬ ЗАГРУЗКУ", color = ElectricCyan)
+                        }
+                    }
+                }
+            }
+
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = EpicViolet)
+                }
+            } else if (filteredPlayers.isEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (searchQuery.isBlank()) "Список игроков пуст." else "Игроки не найдены.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = TextSecondary
+                    )
+                    Button(
+                        onClick = onRefresh,
+                        colors = ButtonDefaults.buttonColors(containerColor = EpicViolet, contentColor = Color.White),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("ОБНОВИТЬ СПИСОК", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredPlayers, key = { it.userId }) { p ->
+                    items(
+                        filteredPlayers,
+                        key = { it.docId.ifBlank { "${it.userId}_${it.nickname}" } }
+                    ) { p ->
                         Surface(
                             color = SlateSurface,
                             shape = RoundedCornerShape(10.dp),
@@ -333,7 +380,7 @@ fun AdminPanelScreen(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(logs, key = { it.docId }) { log ->
+                items(logs, key = { it.docId.ifBlank { "${it.targetUserId}_${it.deltaCoins}_${it.reason}" } }) { log ->
                     Surface(
                         color = SlateSurface,
                         shape = RoundedCornerShape(8.dp),
