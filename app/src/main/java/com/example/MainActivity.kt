@@ -56,6 +56,7 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CharacterCreatorScreen
 import com.example.ui.screens.GameScreen
 import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.MapsScreen
 import com.example.ui.screens.PvpScreen
 import com.example.ui.screens.QuestsAndSocialScreen
@@ -222,11 +223,27 @@ private fun AuthenticatedGameHost(
             }
         } else {
             when (screen) {
+                AppScreen.MENU -> MainMenuScreen(
+                    profile = profile,
+                    extras = extras,
+                    selectedMapId = selectedMapId,
+                    onlineCount = roomPlayers.size + if (isOffline) 0 else 1,
+                    giftCount = incomingGifts.size,
+                    isAdmin = isAdmin,
+                    isOffline = isOffline,
+                    onPlay = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onNavigate = { viewModel.navigateTo(it) },
+                    onExitOffline = onExitOffline,
+                    onSignOut = {
+                        viewModel.leaveCurrentPresence()
+                        Firebase.auth.signOut()
+                    }
+                )
                 AppScreen.CREATOR -> CharacterCreatorScreen(
                     profile = profile,
                     extras = extras,
                     canGoBack = true,
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onSave = { nick, skin, hairStyle, hairColor, outfit ->
                         viewModel.saveAppearanceAndPlay(nick, skin, hairStyle, hairColor, outfit)
                     }
@@ -259,7 +276,7 @@ private fun AuthenticatedGameHost(
                     selectedMapId = selectedMapId,
                     explorationMap = explorationMap,
                     coins = profile.coins,
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onSelectMap = { viewModel.switchMap(it) },
                     onResetCurrent = { viewModel.resetCurrentRoom() }
                 )
@@ -267,7 +284,7 @@ private fun AuthenticatedGameHost(
                     profile = profile,
                     extras = extras,
                     items = inventory,
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onEquip = { item, eq -> viewModel.equipOrUnequip(item, eq) },
                     onUseConsumable = { item -> viewModel.useConsumable(item) },
                     onEquipDrone = { viewModel.equipDrone(it) },
@@ -276,7 +293,7 @@ private fun AuthenticatedGameHost(
                 AppScreen.SHOP -> ShopScreen(
                     profile = profile,
                     inventory = inventory,
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onBuyWeapon = { viewModel.buyWeapon(it) },
                     onBuyArmor = { viewModel.buyArmor(it) },
                     onBuyConsumable = { viewModel.buyConsumable(it) },
@@ -292,7 +309,7 @@ private fun AuthenticatedGameHost(
                     isBotMode = pvpBotMode,
                     isOffline = isOffline,
                     waitingRooms = waitingPvpRooms,
-                    onBackToGame = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBackToGame = { viewModel.navigateBackFromHub() },
                     onCreateRoom = { viewModel.createFriendPvpRoom() },
                     onJoinRoom = { viewModel.joinFriendPvpRoom(it) },
                     onStartBot = { viewModel.startBotPvpDuel() },
@@ -308,7 +325,7 @@ private fun AuthenticatedGameHost(
                     leaderboard = leaderboard,
                     incomingGifts = incomingGifts,
                     questProgress = { q -> viewModel.questProgress(q, profile) },
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onSelectClass = { viewModel.selectHeroClass(it) },
                     onClaimQuest = { viewModel.claimQuestReward(it) },
                     onRefreshLeaderboard = { viewModel.refreshLeaderboard() },
@@ -326,7 +343,7 @@ private fun AuthenticatedGameHost(
                     logs = adminLogs,
                     isLoading = adminLoading,
                     inspected = inspected,
-                    onBack = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onBack = { viewModel.navigateBackFromHub() },
                     onRefresh = { viewModel.refreshAdminData() },
                     onInspect = { viewModel.inspectPlayer(it) },
                     onCloseInspector = { viewModel.closeInspector() },

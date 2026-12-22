@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Menu
@@ -167,6 +169,7 @@ fun GameScreen(
     onExitOffline: () -> Unit = {},
     onNavigate: (AppScreen) -> Unit
 ) {
+    BackHandler { onNavigate(AppScreen.MENU) }
     val haptics = LocalHapticFeedback.current
     var joyX by remember { mutableFloatStateOf(0f) }
     var joyY by remember { mutableFloatStateOf(0f) }
@@ -654,6 +657,7 @@ fun GameScreen(
             ) {
                 CompactSideDockButton(Icons.Default.Menu, "Меню", AmberGold) { expandSideDock = !expandSideDock }
                 if (expandSideDock) {
+                    CompactSideDockButton(Icons.Default.Home, "В меню", AmberGold) { onNavigate(AppScreen.MENU) }
                     CompactSideDockButton(Icons.Default.Map, "Карты", ElectricCyan) { onNavigate(AppScreen.MAPS) }
                     CompactSideDockButton(Icons.Default.Backpack, "Сумка", AmberGold) { onNavigate(AppScreen.INVENTORY) }
                     CompactSideDockButton(Icons.Default.Storefront, "Магазин", EmeraldHp) { onNavigate(AppScreen.SHOP) }
@@ -737,6 +741,7 @@ fun GameScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HudMiniButton(Icons.Default.Home, "В меню") { onNavigate(AppScreen.MENU) }
                         HudMiniButton(Icons.Default.ZoomOut, "Отдалить") { onZoomChange(cameraZoom - 0.22f) }
                         HudMiniButton(Icons.Default.ZoomIn, "Приблизить") { onZoomChange(cameraZoom + 0.22f) }
                         HudMiniButton(Icons.Default.Map, "Вся карта") {

@@ -48,6 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
+    MENU,
     CREATOR,
     PLAY,
     MAPS,
@@ -87,8 +88,10 @@ class GameViewModel(
     private val extrasStore = PlayerExtrasStore(appContext, currentUserId)
     val extrasState: StateFlow<LocalExtrasState> = extrasStore.state
 
-    private val _currentScreen = MutableStateFlow(AppScreen.PLAY)
+    private val _currentScreen = MutableStateFlow(AppScreen.MENU)
     val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private var returnScreen: AppScreen = AppScreen.MENU
 
     private val _selectedMapId = MutableStateFlow("ruins")
     val selectedMapId: StateFlow<String> = _selectedMapId.asStateFlow()
@@ -468,7 +471,7 @@ class GameViewModel(
             if (offlineStore != null) {
                 val p = offlineStore.profile.value
                 gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), p)
-                _currentScreen.value = if (!offlineStore.hasSavedProfile()) AppScreen.CREATOR else AppScreen.PLAY
+                _currentScreen.value = if (!offlineStore.hasSavedProfile()) AppScreen.CREATOR else AppScreen.MENU
                 _isInitializing.value = false
                 showMessage("Офлайн-режим: прогресс сохраняется на телефоне")
                 return@launch
@@ -489,7 +492,7 @@ class GameViewModel(
             val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
             gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), initialProfile)
             withTimeoutOrNull(2_500L) { repository.syncLeaderboard(initialProfile, extrasState.value.bestWave) }
-            _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.PLAY
+            _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.MENU
             _isInitializing.value = false
         }
         viewModelScope.launch {
@@ -497,7 +500,7 @@ class GameViewModel(
                 delay(1_000L)
                 if (_isInitializing.value) continue
                 if (!isInForeground) continue
-                if (_currentScreen.value == AppScreen.PVP) continue
+                if (_currentScreen.value == AppScreen.PVP || _currentScreen.value == AppScreen.MENU) continue
                 val next = _mapResetSecondsLeft.value - 1
                 if (next == 30) {
                     _mapResetSecondsLeft.value = next
@@ -529,6 +532,10 @@ class GameViewModel(
     }
 
     fun navigateTo(screen: AppScreen) {
+        val current = _currentScreen.value
+        if ((current == AppScreen.MENU || current == AppScreen.PLAY) && screen != current) {
+            returnScreen = current
+        }
         _currentScreen.value = screen
         if (screen == AppScreen.ADMIN && _isAdmin.value) {
             refreshAdminData()
@@ -538,6 +545,10 @@ class GameViewModel(
         } else {
             pvpLobbyJob?.cancel()
         }
+    }
+
+    fun navigateBackFromHub() {
+        navigateTo(returnScreen)
     }
 
     // --- PVP DUEL ACTIONS ---
@@ -787,14 +798,14 @@ class GameViewModel(
         if (offlineStore != null) {
             offlineStore.saveAppearance(nickname, skinColor, hairStyle, hairColor, outfitColor)
             showMessage("Персонаж сохранён!")
-            _currentScreen.value = AppScreen.PLAY
+            _currentScreen.value = returnScreen
             return
         }
         viewModelScope.launch {
             val res = repository.saveAppearance(nickname, skinColor, hairStyle, hairColor, outfitColor)
             if (res.isSuccess) {
                 showMessage("Персонаж сохранён!")
-                _currentScreen.value = AppScreen.PLAY
+                _currentScreen.value = returnScreen
             } else {
                 showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка сохранения")
             }
