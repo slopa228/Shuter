@@ -17,6 +17,7 @@ import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 class GameRepository(private val db: FirebaseFirestore) {
@@ -63,6 +65,44 @@ class GameRepository(private val db: FirebaseFirestore) {
         return user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
     }
 
+    suspend fun ensureNetworkEnabled() {
+        try {
+            withTimeoutOrNull(2_000L) {
+                db.enableNetwork().await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun updatePrivateLoginInfo() {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            val privRef = db.collection("players").document(uid).collection("private").document("account")
+            val privSnap = privRef.get().await()
+            val email = auth.currentUser?.email
+            if (!privSnap.exists()) {
+                val privMap = buildMap<String, Any> {
+                    put("userId", uid)
+                    if (!email.isNullOrBlank()) put("email", email.take(120))
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                }
+                privRef.set(privMap).await()
+            } else {
+                val updMap = buildMap<String, Any> {
+                    if (!email.isNullOrBlank()) put("email", email.take(120))
+                    put("lastLoginAt", FieldValue.serverTimestamp())
+                }
+                privRef.update(updMap).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
     // --- PROFILE & INITIAL REGISTRATION ---
     suspend fun ensurePlayerExists(
         nickname: String,
@@ -75,7 +115,16 @@ class GameRepository(private val db: FirebaseFirestore) {
         val docPath = "players/$uid"
         return try {
             val docRef = db.collection("players").document(uid)
-            val snap = docRef.get().await()
+            val snap = try {
+                docRef.get().await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    ensureNetworkEnabled()
+                    docRef.get().await()
+                } else {
+                    throw e
+                }
+            }
             val isNew = !snap.exists()
             if (isNew) {
                 val cleanNick = nickname.trim().take(20).let { if (it.length < 2) "Боец" else it }
@@ -139,26 +188,8 @@ class GameRepository(private val db: FirebaseFirestore) {
                     quantity = 2,
                     equipped = false
                 )
-            }
-
-            // Isolated PII private account doc
-            val privRef = docRef.collection("private").document("account")
-            val privSnap = privRef.get().await()
-            val email = auth.currentUser?.email
-            if (!privSnap.exists()) {
-                val privMap = buildMap<String, Any> {
-                    put("userId", uid)
-                    if (!email.isNullOrBlank()) put("email", email.take(120))
-                    put("createdAt", FieldValue.serverTimestamp())
-                    put("lastLoginAt", FieldValue.serverTimestamp())
-                }
-                privRef.set(privMap).await()
-            } else {
-                val updMap = buildMap<String, Any> {
-                    if (!email.isNullOrBlank()) put("email", email.take(120))
-                    put("lastLoginAt", FieldValue.serverTimestamp())
-                }
-                privRef.update(updMap).await()
+                // Create isolated PII doc synchronously only for brand-new accounts
+                updatePrivateLoginInfo()
             }
             Result.success(isNew)
         } catch (e: CancellationException) {
@@ -810,11 +841,24 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
         return try {
             val targetRef = db.collection("players").document(targetId)
-            val freshSnap = targetRef.get().await()
-            if (!freshSnap.exists()) {
+            val freshSnap = try {
+                targetRef.get(Source.DEFAULT).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    ensureNetworkEnabled()
+                    try {
+                        withTimeoutOrNull(4_000L) { targetRef.get(Source.SERVER).await() }
+                    } catch (_: FirebaseFirestoreException) {
+                        null
+                    }
+                } else {
+                    throw e
+                }
+            }
+            if (freshSnap != null && !freshSnap.exists()) {
                 return Result.failure(IllegalStateException("Профиль игрока не найден в базе"))
             }
-            val currentCoins = ((freshSnap.get("coins") as? Number)?.toLong() ?: target.coins)
+            val currentCoins = ((freshSnap?.get("coins") as? Number)?.toLong() ?: target.coins)
                 .coerceIn(0L, MAX_COINS)
             val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
             val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
@@ -825,6 +869,7 @@ class GameRepository(private val db: FirebaseFirestore) {
             if (safeDelta < 0L && currentCoins <= 0L) {
                 return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
             }
+            ensureNetworkEnabled()
             targetRef.update(
                 mapOf(
                     "coins" to newCoins,
@@ -859,7 +904,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                     "Нет прав на изменение баланса (PERMISSION_DENIED). Перезайдите в аккаунт владельца."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->
-                    "Нет связи с сервером Firestore (UNAVAILABLE). Проверьте интернет."
+                    "UNAVAILABLE:${e.localizedMessage ?: "нет связи с Firestore"}"
                 else ->
                     "Ошибка сервера (${e.code}): ${e.localizedMessage ?: "неизвестная ошибка"}"
             }

@@ -24,6 +24,7 @@ import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
 import com.example.data.remote.GameRepository
+import com.example.data.remote.NetworkDiagnostics
 import com.example.game.GameCallbacks
 import com.example.game.GameEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -89,8 +90,9 @@ class GameViewModel(
     val isOffline: Boolean = false
 ) : ViewModel() {
 
-    private val offlineStore: OfflineGameStore? = if (isOffline) OfflineGameStore(appContext) else null
-    private val extrasStore = PlayerExtrasStore(appContext, currentUserId)
+    private val appCtx: Context = appContext.applicationContext
+    private val offlineStore: OfflineGameStore? = if (isOffline) OfflineGameStore(appCtx) else null
+    private val extrasStore = PlayerExtrasStore(appCtx, currentUserId)
     val extrasState: StateFlow<LocalExtrasState> = extrasStore.state
 
     private val _currentScreen = MutableStateFlow(AppScreen.MENU)
@@ -488,23 +490,40 @@ class GameViewModel(
                 return@launch
             }
             val defaultNick = userDisplayName.ifBlank { "Боец" }.take(18)
-            val initRes = withTimeoutOrNull(4_000L) {
+            _isOwner.value = repository.isOwnerAccount()
+            repository.ensureNetworkEnabled()
+            val initRes = withTimeoutOrNull(10_000L) {
                 repository.ensurePlayerExists(defaultNick)
             }
             val isNewAccount = initRes?.getOrNull() == true
             if (initRes == null) {
-                showMessage("Слабая сеть — запуск из кэша")
+                // Only warn if there is a real connectivity problem, not a brief cold-start delay
+                if (profileState.value == null) {
+                    val diag = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут запуска")
+                    showMessage(diag)
+                }
             } else if (initRes.isFailure) {
-                showMessage("Ошибка создания профиля: ${initRes.exceptionOrNull()?.localizedMessage}")
+                val err = initRes.exceptionOrNull()
+                val fsCode = (err as? FirebaseFirestoreException)?.code
+                if (fsCode == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    val diag = NetworkDiagnostics.explainFirestoreFailure(appCtx, err.localizedMessage)
+                    showMessage(diag)
+                } else {
+                    showMessage("Ошибка создания профиля: ${err?.localizedMessage}")
+                }
             }
-            _isOwner.value = repository.isOwnerAccount()
-            _isAdmin.value = withTimeoutOrNull(2_500L) { repository.checkAdminAccess() } ?: false
-            withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(_selectedMapId.value) }
             val initialProfile = profileState.value ?: PlayerProfile(userId = currentUserId, nickname = defaultNick)
             gameEngine.loadMap(GameCatalog.mapById(_selectedMapId.value), initialProfile)
-            withTimeoutOrNull(2_500L) { repository.syncLeaderboard(initialProfile, extrasState.value.bestWave) }
             _currentScreen.value = if (isNewAccount) AppScreen.CREATOR else AppScreen.MENU
             _isInitializing.value = false
+
+            // Background non-blocking sync so launch is fast and never triggers false "bad network" toasts
+            viewModelScope.launch {
+                _isAdmin.value = _isOwner.value || (withTimeoutOrNull(5_000L) { repository.checkAdminAccess() } ?: false)
+                withTimeoutOrNull(6_000L) { repository.updatePrivateLoginInfo() }
+                withTimeoutOrNull(6_000L) { repository.ensureRoomInitialized(_selectedMapId.value) }
+                withTimeoutOrNull(5_000L) { repository.syncLeaderboard(initialProfile, extrasState.value.bestWave) }
+            }
         }
         viewModelScope.launch {
             while (true) {
@@ -1227,11 +1246,11 @@ class GameViewModel(
             _coinActionBusy.value = true
             _coinActionStatus.value = null
             try {
-                val res = withTimeoutOrNull(12_000L) {
+                val res = withTimeoutOrNull(20_000L) {
                     repository.adminAdjustCoins(target, delta, reason)
                 }
                 if (res == null) {
-                    val timeoutMsg = "Сервер не отвечает (таймаут). Проверьте интернет и повторите."
+                    val timeoutMsg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут 20с")
                     _coinActionStatus.value = CoinActionStatus(false, timeoutMsg)
                     showMessage(timeoutMsg)
                 } else if (res.isSuccess) {
@@ -1255,7 +1274,12 @@ class GameViewModel(
                     }.sortedByDescending { it.coins }
                     refreshAdminData()
                 } else {
-                    val errMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                    val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                    val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
+                    } else {
+                        rawMsg
+                    }
                     _coinActionStatus.value = CoinActionStatus(false, errMsg)
                     showMessage(errMsg)
                 }
@@ -1503,6 +1527,11 @@ class GameViewModel(
 
     fun onAppForeground() {
         isInForeground = true
+        if (!isOffline) {
+            viewModelScope.launch {
+                repository.ensureNetworkEnabled()
+            }
+        }
     }
 
     fun leaveCurrentPresence() {
