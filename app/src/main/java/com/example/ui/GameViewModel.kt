@@ -1217,7 +1217,7 @@ class GameViewModel(
                 }
                 refreshAdminData()
             } else {
-                showMessage("Ошибка прав администратора: ${res.exceptionOrNull()?.localizedMessage}")
+                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс")
             }
         }
     }

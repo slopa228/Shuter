@@ -152,7 +152,7 @@ service cloud.firestore {
       return data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
         data.targetUserId is string && data.targetUserId.size() >= 1 && data.targetUserId.size() <= 128 &&
         data.targetNickname is string && data.targetNickname.size() <= 30 &&
-        data.deltaCoins is int && data.deltaCoins >= -1000000 && data.deltaCoins <= 1000000 &&
+        data.deltaCoins is int && data.deltaCoins >= -10000000 && data.deltaCoins <= 10000000 &&
         data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
         isValidTimestamp(data.createdAt);
     }

@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -492,22 +494,37 @@ fun AdminPanelScreen(
                 Text("${target.nickname} (Ур.${target.level})", color = AmberGold)
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text("UID: ${target.userId}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     Text("Email: ${inspected.privateInfo?.email ?: "Скрыт"}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
-                    Text("Баланс: ${target.coins} 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+                    Text("Баланс: ${target.coins} / 10 000 000 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
                     Text("Сундуки: ${target.chestsOpened} • Предметов: ${inspected.inventory.size}", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     Text("Улучшения: HP ${target.hpUpgrade} / Урон ${target.damageUpgrade} / Защ ${target.defenseUpgrade} / Скор ${target.speedUpgrade}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = coinAmountText,
-                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(7) },
+                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(8) },
                         label = { Text("Сумма монет") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("admin_coin_amount_input")
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("1000" to "1К", "10000" to "10К", "100000" to "100К", "1000000" to "1М").forEach { (valStr, label) ->
+                            OutlinedButton(
+                                onClick = { coinAmountText = valStr },
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f).height(48.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp)
+                            ) {
+                                Text(label, color = AmberGold, fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = reasonText,
                         onValueChange = { reasonText = it.take(100) },
@@ -515,26 +532,27 @@ fun AdminPanelScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val parsedAmt = coinAmountText.toLongOrNull() ?: 0L
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = {
-                                val amt = coinAmountText.toLongOrNull() ?: 0L
-                                if (amt > 0L) onAdjustCoins(target, amt, reasonText)
+                                if (parsedAmt > 0L) onAdjustCoins(target, parsedAmt, reasonText)
                             },
+                            enabled = parsedAmt > 0L,
                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_give_coins_button")
                         ) {
-                            Text("ВЫДАТЬ +", style = MaterialTheme.typography.labelLarge)
+                            Text("ВЫДАТЬ +", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                         Button(
                             onClick = {
-                                val amt = coinAmountText.toLongOrNull() ?: 0L
-                                if (amt > 0L) onAdjustCoins(target, -amt, reasonText)
+                                if (parsedAmt > 0L) onAdjustCoins(target, -parsedAmt, reasonText)
                             },
+                            enabled = parsedAmt > 0L,
                             colors = ButtonDefaults.buttonColors(containerColor = DangerCrimson, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_take_coins_button")
                         ) {
-                            Text("ЗАБРАТЬ -", style = MaterialTheme.typography.labelLarge)
+                            Text("ЗАБРАТЬ -", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                         }
                     }
                     val isOwnerAccount = inspected.privateInfo?.email == "ognenuidrakon@gmail.com"

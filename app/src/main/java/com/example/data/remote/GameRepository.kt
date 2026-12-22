@@ -804,27 +804,43 @@ class GameRepository(private val db: FirebaseFirestore) {
         reason: String
     ): Result<Long> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val newCoins = (target.coins + delta).coerceIn(0L, 10_000_000L)
-        val actualDelta = newCoins - target.coins
         return try {
             val targetRef = db.collection("players").document(target.userId)
+            val freshSnap = targetRef.get().await()
+            val currentCoins = (freshSnap.getLong("coins") ?: target.coins).coerceIn(0L, 10_000_000L)
+            val newCoins = (currentCoins + delta).coerceIn(0L, 10_000_000L)
+            val actualDelta = newCoins - currentCoins
+            if (delta > 0L && currentCoins >= 10_000_000L) {
+                return Result.failure(IllegalStateException("Достигнут макс. баланс: 10 000 000 🪙"))
+            }
+            if (delta < 0L && currentCoins <= 0L) {
+                return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
+            }
             targetRef.update(
                 mapOf(
                     "coins" to newCoins,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-            db.collection("admin_logs").document(logId).set(
-                mapOf(
-                    "adminUid" to adminUid,
-                    "targetUserId" to target.userId,
-                    "targetNickname" to target.nickname.take(30),
-                    "deltaCoins" to actualDelta,
-                    "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            // Keep balance update successful even if audit log write hits a rule cap or transient issue
+            try {
+                val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+                val safeLogDelta = actualDelta.coerceIn(-10_000_000L, 10_000_000L)
+                db.collection("admin_logs").document(logId).set(
+                    mapOf(
+                        "adminUid" to adminUid,
+                        "targetUserId" to target.userId,
+                        "targetNickname" to target.nickname.take(30),
+                        "deltaCoins" to safeLogDelta,
+                        "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, "admin_logs")
+            }
             Result.success(newCoins)
         } catch (e: CancellationException) {
             throw e
