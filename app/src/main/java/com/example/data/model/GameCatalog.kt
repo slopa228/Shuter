@@ -141,10 +141,22 @@ object GameCatalog {
             price = 0, description = "Потёртый армейский пистолет выжившего. Надёжный и быстрый."
         ),
         WeaponDef(
+            id = "hunting_rifle", name = "Винтовка «Охотник»", rarity = ItemRarity.COMMON,
+            damage = 30, magSize = 6, reloadSec = 1.4f, fireCooldownSec = 0.62f,
+            spreadDeg = 1.0f, pellets = 1, bulletSpeed = 960f, bulletColor = 0xFFFCD34DL,
+            price = 140, description = "Простая охотничья винтовка — отличный точный урон на старте."
+        ),
+        WeaponDef(
             id = "smg_viper", name = "ПП «Узи»", rarity = ItemRarity.RARE,
             damage = 12, magSize = 28, reloadSec = 1.35f, fireCooldownSec = 0.08f,
             spreadDeg = 7.5f, pellets = 1, bulletSpeed = 760f, bulletColor = 0xFFFDE047L,
             price = 320, description = "Шквальный огонь от толпы зомби на ближней дистанции."
+        ),
+        WeaponDef(
+            id = "dual_glocks", name = "Парные «Глоки»", rarity = ItemRarity.RARE,
+            damage = 15, magSize = 24, reloadSec = 1.25f, fireCooldownSec = 0.14f,
+            spreadDeg = 5.5f, pellets = 2, bulletSpeed = 790f, bulletColor = 0xFFE5A93BL,
+            price = 420, description = "Два пистолета сразу: двойная очередь на средней дистанции."
         ),
         WeaponDef(
             id = "shotgun_boom", name = "Дробовик «Обрез»", rarity = ItemRarity.RARE,
@@ -159,16 +171,46 @@ object GameCatalog {
             price = 880, description = "Легендарный штурмовой автомат с убойной очередью."
         ),
         WeaponDef(
+            id = "combat_saiga", name = "Дробовик «Сайга-12»", rarity = ItemRarity.EPIC,
+            damage = 18, magSize = 10, reloadSec = 1.65f, fireCooldownSec = 0.36f,
+            spreadDeg = 16.0f, pellets = 5, bulletSpeed = 740f, bulletColor = 0xFFF97316L,
+            price = 980, description = "Скорострельный магазинный дробовик для зачистки коридоров."
+        ),
+        WeaponDef(
             id = "frost_cannon", name = "Крио-ружьё «Азот»", rarity = ItemRarity.EPIC,
             damage = 44, magSize = 10, reloadSec = 1.8f, fireCooldownSec = 0.52f,
             spreadDeg = 2.5f, pellets = 1, bulletSpeed = 820f, bulletColor = 0xFF7DD3FCL,
             price = 1250, frostSlow = true, description = "Баллон с жидким азотом: замедляет зомби и огромных боссов."
         ),
         WeaponDef(
+            id = "flamethrower_mk1", name = "Огнемёт «Инферно»", rarity = ItemRarity.EPIC,
+            damage = 22, magSize = 32, reloadSec = 2.0f, fireCooldownSec = 0.11f,
+            spreadDeg = 14.0f, pellets = 3, bulletSpeed = 540f, bulletColor = 0xFFFF5722L,
+            price = 1480, piercing = true, description = "Широкая струя пламени, прожигающая сразу всю орду зомби."
+        ),
+        WeaponDef(
             id = "solar_railgun", name = "Снайперка «СВД»", rarity = ItemRarity.LEGENDARY,
             damage = 88, magSize = 6, reloadSec = 1.95f, fireCooldownSec = 1.05f,
             spreadDeg = 0f, pellets = 1, bulletSpeed = 1200f, bulletColor = 0xFFE5A93BL,
             price = 2100, piercing = true, description = "Тяжёлый бронебойный выстрел, пробивающий зомби насквозь."
+        ),
+        WeaponDef(
+            id = "vss_vintorez", name = "Винтовка «Винторез»", rarity = ItemRarity.LEGENDARY,
+            damage = 52, magSize = 16, reloadSec = 1.4f, fireCooldownSec = 0.24f,
+            spreadDeg = 0.6f, pellets = 1, bulletSpeed = 1120f, bulletColor = 0xFF22D3EEL,
+            price = 2450, piercing = true, description = "Бесшумная спец-винтовка с пробивными патронами и высокой точностью."
+        ),
+        WeaponDef(
+            id = "m249_saw", name = "Пулемёт «Шторм»", rarity = ItemRarity.LEGENDARY,
+            damage = 32, magSize = 60, reloadSec = 2.4f, fireCooldownSec = 0.095f,
+            spreadDeg = 4.5f, pellets = 1, bulletSpeed = 980f, bulletColor = 0xFFF59E0BL,
+            price = 3400, description = "Армейский ручной пулемёт на 60 патронов — идеален против боссов."
+        ),
+        WeaponDef(
+            id = "barrett_50", name = "Калибр «Барретт .50»", rarity = ItemRarity.LEGENDARY,
+            damage = 175, magSize = 5, reloadSec = 2.2f, fireCooldownSec = 1.25f,
+            spreadDeg = 0f, pellets = 1, bulletSpeed = 1450f, bulletColor = 0xFFFBBF24L,
+            price = 4800, piercing = true, description = "Антиматериальная винтовка для обычных игроков: прошивает любую толпу."
         ),
         WeaponDef(
             id = "omega_annihilator", name = "Пулемёт «Мясорубка»", rarity = ItemRarity.LEGENDARY,
@@ -193,14 +235,34 @@ object GameCatalog {
             description = "Потрёпанная плотная куртка — базовая защита от укусов."
         ),
         ArmorDef(
+            id = "scout_jacket", name = "Куртка разведчика", rarity = ItemRarity.COMMON,
+            defense = 14, bonusHp = 28, shieldPoints = 42, price = 120, colorHex = "#64748B",
+            description = "Лёгкая тактическая ветровка с усиленными накладками."
+        ),
+        ArmorDef(
             id = "tactical_rig", name = "Бронежилет полиции", rarity = ItemRarity.RARE,
             defense = 20, bonusHp = 45, shieldPoints = 60, price = 300, colorHex = "#3B82F6",
             description = "Кевларовые пластины и подсумки для патронов."
         ),
         ArmorDef(
+            id = "biker_vest", name = "Байкерская броня", rarity = ItemRarity.RARE,
+            defense = 26, bonusHp = 62, shieldPoints = 78, price = 480, colorHex = "#78350F",
+            description = "Плотная кожа с металлическими щитками на плечах."
+        ),
+        ArmorDef(
+            id = "stalker_suit", name = "Костюм «Сталкер»", rarity = ItemRarity.RARE,
+            defense = 30, bonusHp = 74, shieldPoints = 88, price = 620, colorHex = "#4D7C0F",
+            description = "Защитный комбинезон для вылазок в заражённые зоны."
+        ),
+        ArmorDef(
             id = "exo_shell", name = "Костюм спецназа", rarity = ItemRarity.EPIC,
             defense = 34, bonusHp = 85, shieldPoints = 100, price = 780, colorHex = "#57534E",
             description = "Усиленная тяжёлая броня для рейдов в заражённый сектор."
+        ),
+        ArmorDef(
+            id = "riot_armor", name = "Броня «ОМОН»", rarity = ItemRarity.EPIC,
+            defense = 40, bonusHp = 102, shieldPoints = 120, price = 1050, colorHex = "#1E3A8A",
+            description = "Штурмовой комплект со стальными пластинами против картечи."
         ),
         ArmorDef(
             id = "cyber_aegis", name = "Комплект химзащиты", rarity = ItemRarity.EPIC,
@@ -211,6 +273,21 @@ object GameCatalog {
             id = "titan_core", name = "Экзоскелет «Гризли»", rarity = ItemRarity.LEGENDARY,
             defense = 62, bonusHp = 180, shieldPoints = 190, price = 2300, colorHex = "#E5A93B",
             description = "Легендарная армейская броня для охоты на мутантов-боссов."
+        ),
+        ArmorDef(
+            id = "juggernaut_mk1", name = "Броня «Джаггернаут»", rarity = ItemRarity.LEGENDARY,
+            defense = 78, bonusHp = 235, shieldPoints = 240, price = 3200, colorHex = "#991B1B",
+            description = "Тяжёлый штурмовой панцирь сапёра — держит удар орды."
+        ),
+        ArmorDef(
+            id = "bunker_titan", name = "Комплект «Бункер-X»", rarity = ItemRarity.LEGENDARY,
+            defense = 98, bonusHp = 310, shieldPoints = 300, price = 4500, colorHex = "#0F766E",
+            description = "Секретная разработка из бункера с композитной бронёй."
+        ),
+        ArmorDef(
+            id = "valkyrie_exo", name = "Экзоброня «Авангард»", rarity = ItemRarity.LEGENDARY,
+            defense = 122, bonusHp = 400, shieldPoints = 380, price = 6500, colorHex = "#B45309",
+            description = "Вершина защиты для обычных игроков: +400 HP и титановый панцирь."
         )
     )
 

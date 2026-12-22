@@ -7,9 +7,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.RoomChest
@@ -19,6 +22,7 @@ import com.example.game.EnemyKind
 import com.example.game.GameEnemy
 import com.example.game.GroundDecal
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val hexColorCache = HashMap<String, Color>(32)
@@ -170,6 +174,77 @@ fun PixelWeaponIcon(
                 b(7.5f, 2.0f, 6.2f, 2.2f, darkSteel)
                 b(12.8f, 2.2f, 1.2f, 1.8f, brass)
                 b(9.4f, 6.8f, 2.6f, 3.4f, darkSteel)
+            }
+            "hunting_rifle" -> {
+                // Classic wooden bolt-action hunting rifle
+                b(0.5f, 5.2f, 6.2f, 3.8f, woodDark)
+                b(1.0f, 5.6f, 5.2f, 2.8f, wood)
+                b(6.5f, 4.6f, 14.5f, 2.2f, outline)
+                b(7.0f, 5.0f, 13.5f, 1.2f, steel)
+                b(9.5f, 3.8f, 1.6f, 1.2f, lightSteel) // bolt handle
+                b(19.5f, 3.5f, 1.0f, 1.4f, darkSteel)
+            }
+            "dual_glocks" -> {
+                // Pair of akimbo tactical pistols
+                b(2.0f, 2.2f, 8.2f, 3.2f, outline)
+                b(2.5f, 2.6f, 7.2f, 2.2f, darkSteel)
+                b(2.2f, 5.0f, 2.8f, 3.0f, steel)
+                b(11.5f, 4.0f, 8.5f, 3.2f, outline)
+                b(12.0f, 4.4f, 7.5f, 2.2f, steel)
+                b(11.8f, 6.8f, 2.8f, 3.0f, darkSteel)
+                b(18.0f, 4.8f, 1.5f, 1.0f, brass)
+            }
+            "combat_saiga" -> {
+                // Tactical box-mag Saiga-12 shotgun
+                b(0.8f, 4.8f, 4.8f, 4.0f, darkSteel)
+                b(5.4f, 3.4f, 11.2f, 3.8f, outline)
+                b(5.9f, 3.9f, 10.2f, 2.6f, darkSteel)
+                b(10.0f, 4.2f, 5.0f, 1.2f, Color(0xFFF97316))
+                b(16.6f, 4.0f, 4.2f, 2.2f, steel)
+                b(9.2f, 7.0f, 3.6f, 4.2f, outline)
+                b(9.8f, 7.2f, 2.4f, 3.4f, steel)
+            }
+            "flamethrower_mk1" -> {
+                // Heavy orange-tank flamethrower
+                b(1.0f, 2.8f, 6.2f, 6.4f, outline)
+                b(1.6f, 3.4f, 5.0f, 5.2f, Color(0xFFEA580C))
+                b(2.2f, 4.0f, 3.8f, 1.6f, Color(0xFFFDE047))
+                b(7.2f, 4.2f, 11.5f, 3.2f, outline)
+                b(7.6f, 4.8f, 10.5f, 2.0f, darkSteel)
+                b(18.5f, 3.6f, 2.6f, 4.4f, Color(0xFFFB923C))
+                b(9.5f, 7.2f, 2.4f, 3.2f, steel)
+            }
+            "vss_vintorez" -> {
+                // Suppressed VSS DMR w/ integrated barrel & scope
+                b(0.5f, 5.0f, 5.4f, 4.0f, woodDark)
+                b(1.0f, 5.4f, 4.4f, 2.8f, wood)
+                b(5.6f, 4.2f, 8.2f, 3.0f, outline)
+                b(6.1f, 4.6f, 7.2f, 2.0f, darkSteel)
+                b(13.6f, 4.0f, 7.8f, 3.4f, Color(0xFF1F2937)) // thick silencer
+                b(7.4f, 2.2f, 5.5f, 2.0f, darkSteel)
+                b(12.2f, 2.4f, 1.1f, 1.5f, Color(0xFF22D3EE))
+                b(9.6f, 7.0f, 2.6f, 3.6f, steel)
+            }
+            "m249_saw" -> {
+                // Belt-fed LMG M249 w/ big olive ammo box
+                b(1.0f, 4.6f, 4.6f, 3.8f, darkSteel)
+                b(5.4f, 3.4f, 11.2f, 3.8f, outline)
+                b(6.0f, 3.9f, 10.0f, 2.6f, steel)
+                b(8.0f, 7.0f, 5.2f, 4.2f, Color(0xFF4D7C0F))
+                b(10.0f, 5.6f, 3.2f, 1.6f, brass) // ammo belt
+                b(16.6f, 4.2f, 4.8f, 1.8f, lightSteel)
+                b(18.5f, 6.0f, 1.2f, 3.6f, darkSteel) // bipod
+            }
+            "barrett_50" -> {
+                // Massive .50 cal anti-materiel sniper w/ muzzle brake
+                b(0.5f, 4.8f, 4.8f, 3.8f, darkSteel)
+                b(5.0f, 4.0f, 14.5f, 3.2f, outline)
+                b(5.5f, 4.5f, 13.5f, 2.0f, steel)
+                b(19.2f, 3.2f, 2.4f, 4.6f, darkSteel) // chunky muzzle brake
+                b(19.6f, 3.8f, 1.6f, 3.4f, brass)
+                b(7.2f, 1.8f, 7.0f, 2.2f, darkSteel)
+                b(13.2f, 2.0f, 1.2f, 1.8f, brass)
+                b(11.0f, 7.0f, 3.4f, 3.2f, steel)
             }
             "omega_annihilator" -> {
                 // Heavy rotary Minigun "Мясорубка" w/ brass drum & crimson glow
@@ -375,19 +450,32 @@ fun DrawScope.drawTopDownPlayer(
         val woodCol = Color(0xFF7C4A22)
         val brassCol = Color(0xFFE5A93B)
         val barrelLen = when (weapon.id) {
-            "admin_reaper" -> 34f
-            "omega_annihilator" -> 34f
-            "solar_railgun" -> 36f
-            "plasma_rifle" -> 27f
+            "admin_reaper", "omega_annihilator" -> 34f
+            "barrett_50" -> 39f
+            "solar_railgun", "vss_vintorez" -> 36f
+            "m249_saw" -> 31f
+            "plasma_rifle", "combat_saiga", "flamethrower_mk1" -> 27f
+            "hunting_rifle" -> 29f
             "frost_cannon" -> 25f
             "shotgun_boom" -> 24f
-            "smg_viper" -> 20f
+            "smg_viper", "dual_glocks" -> 20f
             else -> 16f
         }
         when (weapon.id) {
             "rusty_pistol" -> {
                 drawRect(outlineCol, Offset(x + 5f, y + 3.5f), Size(13f, 7f))
                 drawRect(steelCol, Offset(x + 6f, y + 4.5f), Size(11f, 5f))
+            }
+            "hunting_rifle" -> {
+                drawRect(woodCol, Offset(x - 3f, y + 4f), Size(11f, 6f))
+                drawRect(outlineCol, Offset(x + 6f, y + 3.8f), Size(26f, 6.5f))
+                drawRect(steelCol, Offset(x + 7f, y + 4.8f), Size(24f, 4.5f))
+            }
+            "dual_glocks" -> {
+                drawRect(outlineCol, Offset(x + 5f, y - 9.5f), Size(13f, 6.5f))
+                drawRect(steelCol, Offset(x + 6f, y - 8.5f), Size(11f, 4.5f))
+                drawRect(outlineCol, Offset(x + 5f, y + 3.5f), Size(13f, 6.5f))
+                drawRect(steelCol, Offset(x + 6f, y + 4.5f), Size(11f, 4.5f))
             }
             "smg_viper" -> {
                 drawRect(outlineCol, Offset(x + 4f, y + 2.5f), Size(17f, 9f))
@@ -399,6 +487,17 @@ fun DrawScope.drawTopDownPlayer(
                 drawRect(outlineCol, Offset(x + 5f, y + 2.5f), Size(20f, 9f))
                 drawRect(Color(0xFF9CA3AF), Offset(x + 6f, y + 3.8f), Size(18f, 3f))
                 drawRect(Color(0xFF9CA3AF), Offset(x + 6f, y + 7.2f), Size(18f, 3f))
+            }
+            "combat_saiga" -> {
+                drawRect(outlineCol, Offset(x + 3f, y + 2.5f), Size(25f, 9f))
+                drawRect(Color(0xFF282C30), Offset(x + 4f, y + 3.5f), Size(23f, 7f))
+                drawRect(Color(0xFFF97316), Offset(x + 10f, y + 3.5f), Size(7f, 2.5f))
+            }
+            "flamethrower_mk1" -> {
+                drawRect(outlineCol, Offset(x + 2f, y + 1.5f), Size(26f, 11f))
+                drawRect(Color(0xFFEA580C), Offset(x + 4f, y + 2.5f), Size(11f, 9f))
+                drawRect(Color(0xFF282C30), Offset(x + 15f, y + 4f), Size(11f, 6f))
+                drawRect(Color(0xFFFDE047), Offset(x + 25f, y + 3f), Size(4f, 8f))
             }
             "plasma_rifle" -> { // AK-47
                 drawRect(woodCol, Offset(x - 3f, y + 4f), Size(10f, 6f))
@@ -417,6 +516,24 @@ fun DrawScope.drawTopDownPlayer(
                 drawRect(outlineCol, Offset(x + 6f, y + 3.5f), Size(32f, 7f))
                 drawRect(steelCol, Offset(x + 7f, y + 4.5f), Size(30f, 5f))
                 drawRect(brassCol, Offset(x + 10f, y + 2f), Size(9f, 3f))
+            }
+            "vss_vintorez" -> { // Suppressed DMR w/ cyan scope glint
+                drawRect(woodCol, Offset(x - 3f, y + 4f), Size(10f, 6f))
+                drawRect(outlineCol, Offset(x + 5f, y + 3f), Size(30f, 8f))
+                drawRect(Color(0xFF1F2937), Offset(x + 6f, y + 4f), Size(28f, 6f))
+                drawRect(Color(0xFF22D3EE), Offset(x + 11f, y + 2f), Size(8f, 2.5f))
+            }
+            "m249_saw" -> { // Belt-fed LMG w/ olive ammo box
+                drawRect(outlineCol, Offset(x + 2f, y + 2f), Size(30f, 10f))
+                drawRect(steelCol, Offset(x + 4f, y + 3.2f), Size(26f, 7.6f))
+                drawRect(Color(0xFF4D7C0F), Offset(x + 9f, y + 10.5f), Size(9f, 6f))
+                drawRect(brassCol, Offset(x + 11f, y + 8f), Size(5f, 3f))
+            }
+            "barrett_50" -> { // Heavy .50 cal w/ muzzle brake
+                drawRect(outlineCol, Offset(x + 2f, y + 2.8f), Size(38f, 8.4f))
+                drawRect(steelCol, Offset(x + 4f, y + 3.8f), Size(32f, 6.4f))
+                drawRect(brassCol, Offset(x + 11f, y + 2f), Size(10f, 2.8f))
+                drawRect(Color(0xFF282C30), Offset(x + 35f, y + 1.8f), Size(6f, 10.4f))
             }
             "omega_annihilator" -> { // Giant rotary Minigun
                 drawRect(outlineCol, Offset(x + 2f, y + 1f), Size(34f, 13f))
@@ -467,25 +584,27 @@ fun DrawScope.drawTopDownPlayer(
 fun DrawScope.drawPixelChest(chest: RoomChest, pulse: Float) {
     val x = chest.x.toFloat()
     val y = chest.y.toFloat()
-    // Gritty military/tool supply crate style
-    val (body, trim, glow) = when (chest.tier) {
-        "GOLD" -> Triple(Color(0xFF9A6B16), Color(0xFFF5C451), Color(0xFFFFE082))
-        "SILVER" -> Triple(Color(0xFF455059), Color(0xFF93C5FD), Color(0xFFBFDBFE))
-        else -> Triple(Color(0xFF5D4028), Color(0xFFA16207), Color(0xFFFCD34D))
+    val glow = when (chest.tier) {
+        "GOLD" -> Color(0xFFFFE082)
+        "SILVER" -> Color(0xFFBFDBFE)
+        else -> Color(0xFFFCD34D)
     }
     if (!chest.opened) {
-        drawCircle(glow.copy(alpha = 0.15f + pulse * 0.10f), radius = 30f + pulse * 5f, center = Offset(x, y))
+        drawCircle(glow.copy(alpha = 0.16f + pulse * 0.10f), radius = 32f + pulse * 5f, center = Offset(x, y))
     }
-    drawRect(Color.Black.copy(alpha = 0.55f), Offset(x - 18f, y - 9f), Size(38f, 28f))
-    drawRect(Color(0xFF0E100F), Offset(x - 17f, y - 14f), Size(34f, 26f))
-    drawRect(if (chest.opened) body.copy(alpha = 0.5f) else body, Offset(x - 15f, y - 12f), Size(30f, 22f))
-    drawRect(trim, Offset(x - 15f, y - 2f), Size(30f, 3f))
-    drawRect(trim, Offset(x - 4f, y - 5f), Size(8f, 9f))
-    if (chest.opened) {
-        drawRect(Color(0xFF0B0D0E), Offset(x - 12f, y - 9f), Size(24f, 7f))
-    } else {
-        drawRect(Color(0xFFFFF8DC), Offset(x - 1.5f, y - 2.5f), Size(3f, 4f))
+    val tex = when {
+        chest.opened -> WorldTextures.chestOpen
+        chest.tier == "GOLD" -> WorldTextures.chestGold
+        chest.tier == "SILVER" -> WorldTextures.chestSilver
+        else -> WorldTextures.chestWood
     }
+    drawRect(Color.Black.copy(alpha = 0.55f), Offset(x - 19f, y - 9f), Size(42f, 29f))
+    drawImage(
+        image = tex,
+        dstOffset = IntOffset((x - 21f).roundToInt(), (y - 17f).roundToInt()),
+        dstSize = IntSize(42, 34),
+        filterQuality = FilterQuality.None
+    )
 }
 
 /**
@@ -699,10 +818,12 @@ fun DrawScope.drawBreakableWall(bw: com.example.game.RuntimeBreakable) {
     if (bw.broken) return
     val hpFrac = (bw.hp.toFloat() / bw.maxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
     drawRect(Color.Black.copy(alpha = 0.5f), Offset(bw.x + 5f, bw.y + 6f), Size(bw.w, bw.h))
-    drawRect(Color(0xFF6E4B26), Offset(bw.x, bw.y), Size(bw.w, bw.h))
-    drawRect(Color(0xFF8C6234), Offset(bw.x + 5f, bw.y + 5f), Size(bw.w - 10f, bw.h - 10f))
-    drawRect(Color(0xFFFFB800).copy(alpha = 0.8f), Offset(bw.x + bw.w / 2f - 6f, bw.y + bw.h / 2f - 6f), Size(12f, 12f))
-    drawRect(Color(0xFF0E100F), Offset(bw.x, bw.y), Size(bw.w, bw.h), style = Stroke(3f))
+    drawImage(
+        image = WorldTextures.breakableBarrel,
+        dstOffset = IntOffset(bw.x.roundToInt(), bw.y.roundToInt()),
+        dstSize = IntSize(bw.w.roundToInt(), bw.h.roundToInt()),
+        filterQuality = FilterQuality.None
+    )
     if (hpFrac < 0.85f) {
         drawLine(Color(0xFF0E100F), Offset(bw.x + 12f, bw.y + 10f), Offset(bw.x + bw.w - 14f, bw.y + bw.h - 10f), strokeWidth = 3f)
     }
