@@ -829,8 +829,16 @@ class GameRepository(private val db: FirebaseFirestore) {
     // --- ADMIN PANEL OPERATIONS (SERVER-VERIFIED VIA firestore.rules) ---
     suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
         return try {
-            ensureNetworkEnabled()
-            val snap = db.collection("players").get().await()
+            val snap = try {
+                db.collection("players").get().await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                    ensureNetworkEnabled()
+                    db.collection("players").get().await()
+                } else {
+                    throw e
+                }
+            }
             val list = snap.toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
                 .sortedByDescending { it.coins }
             Result.success(list)

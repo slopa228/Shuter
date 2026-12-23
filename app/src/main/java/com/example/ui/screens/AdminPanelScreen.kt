@@ -304,7 +304,7 @@ fun AdminPanelScreen(
                 }
             }
 
-            if (isLoading) {
+            if (isLoading && filteredPlayers.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = EpicViolet)
                 }

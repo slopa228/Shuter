@@ -1374,26 +1374,50 @@ class GameViewModel(
     }
 
     // --- ADMIN ACTIONS ---
+    private var adminRefreshJob: Job? = null
+
     fun refreshAdminData() {
         if (!_isAdmin.value && !repository.isOwnerAccount()) return
         if (repository.isOwnerAccount() && !_isAdmin.value) {
             _isOwner.value = true
             _isAdmin.value = true
         }
-        viewModelScope.launch {
-            _adminLoading.value = true
+        if (adminRefreshJob?.isActive == true) return
+        adminRefreshJob = viewModelScope.launch {
             _adminError.value = null
+            // Show cached players immediately so the admin panel opens without waiting
+            if (_adminPlayers.value.isEmpty()) {
+                val cached = repository.adminFetchCachedPlayers()
+                if (cached.isNotEmpty()) {
+                    _adminPlayers.value = cached
+                }
+            }
+            // Only show blocking spinner when we have nothing on screen yet
+            _adminLoading.value = _adminPlayers.value.isEmpty()
+
+            // Load audit logs independently so slow logs never block the list or future refreshes
+            viewModelScope.launch {
+                val lRes = withTimeoutOrNull(8_000L) {
+                    repository.adminFetchAuditLogs()
+                }
+                if (lRes != null && lRes.isSuccess) {
+                    _adminLogs.value = lRes.getOrDefault(emptyList())
+                }
+            }
+
             try {
-                val pRes = withTimeoutOrNull(15_000L) {
+                val pRes = withTimeoutOrNull(8_000L) {
                     repository.adminFetchAllPlayers()
                 }
                 if (pRes != null && pRes.isSuccess) {
                     _adminPlayers.value = pRes.getOrDefault(emptyList())
                     _adminError.value = null
                 } else {
-                    val cached = repository.adminFetchCachedPlayers()
-                    if (cached.isNotEmpty()) {
-                        _adminPlayers.value = cached
+                    if (_adminPlayers.value.isEmpty()) {
+                        val cached = repository.adminFetchCachedPlayers()
+                        if (cached.isNotEmpty()) {
+                            _adminPlayers.value = cached
+                        }
                     }
                     val errText = if (pRes == null) {
                         NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут загрузки игроков")
@@ -1407,13 +1431,9 @@ class GameViewModel(
                         }
                     }
                     _adminError.value = errText
-                    showMessage(errText)
-                }
-                val lRes = withTimeoutOrNull(8_000L) {
-                    repository.adminFetchAuditLogs()
-                }
-                if (lRes != null && lRes.isSuccess) {
-                    _adminLogs.value = lRes.getOrDefault(emptyList())
+                    if (_adminPlayers.value.isEmpty()) {
+                        showMessage(errText)
+                    }
                 }
             } finally {
                 _adminLoading.value = false
