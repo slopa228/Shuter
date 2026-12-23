@@ -827,19 +827,67 @@ class GameRepository(private val db: FirebaseFirestore) {
     }
 
     // --- ADMIN PANEL OPERATIONS (SERVER-VERIFIED VIA firestore.rules) ---
+    private fun parsePlayerProfileSafe(doc: com.google.firebase.firestore.DocumentSnapshot): PlayerProfile? {
+        return try {
+            doc.toObject(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+        } catch (_: Exception) {
+            try {
+                val rawCoins = doc.get("coins")
+                val safeCoins = when (rawCoins) {
+                    is Number -> rawCoins.toLong()
+                    is String -> rawCoins.filter { it.isDigit() || it == '-' }.toLongOrNull() ?: 0L
+                    else -> 0L
+                }.coerceIn(0L, MAX_COINS)
+                PlayerProfile(
+                    docId = doc.id,
+                    userId = doc.getString("userId").orEmpty().ifBlank { doc.id },
+                    nickname = doc.getString("nickname").orEmpty().ifBlank { "Боец" },
+                    skinColor = doc.getString("skinColor") ?: "#F1C27D",
+                    hairStyle = (doc.get("hairStyle") as? Number)?.toInt() ?: 0,
+                    hairColor = doc.getString("hairColor") ?: "#1F2937",
+                    outfitColor = doc.getString("outfitColor") ?: "#00E5FF",
+                    coins = safeCoins,
+                    level = (doc.get("level") as? Number)?.toLong() ?: 1L,
+                    xp = (doc.get("xp") as? Number)?.toLong() ?: 0L,
+                    hpUpgrade = (doc.get("hpUpgrade") as? Number)?.toLong() ?: 0L,
+                    speedUpgrade = (doc.get("speedUpgrade") as? Number)?.toLong() ?: 0L,
+                    damageUpgrade = (doc.get("damageUpgrade") as? Number)?.toLong() ?: 0L,
+                    defenseUpgrade = (doc.get("defenseUpgrade") as? Number)?.toLong() ?: 0L,
+                    equippedWeaponId = doc.getString("equippedWeaponId") ?: "rusty_pistol",
+                    equippedArmorId = doc.getString("equippedArmorId") ?: "cloth_vest",
+                    totalKills = (doc.get("totalKills") as? Number)?.toLong() ?: 0L,
+                    bossKills = (doc.get("bossKills") as? Number)?.toLong() ?: 0L,
+                    chestsOpened = (doc.get("chestsOpened") as? Number)?.toLong() ?: 0L,
+                    role = doc.getString("role") ?: "player",
+                    banned = doc.getBoolean("banned") ?: false,
+                    createdAt = doc.getTimestamp("createdAt"),
+                    updatedAt = doc.getTimestamp("updatedAt")
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
         return try {
-            val snap = try {
+            var snap = try {
                 db.collection("players").get().await()
             } catch (e: FirebaseFirestoreException) {
                 if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
                     ensureNetworkEnabled()
-                    db.collection("players").get().await()
+                    db.collection("players").get(Source.SERVER).await()
                 } else {
                     throw e
                 }
             }
-            val list = snap.toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+            // If Firestore returned an empty snapshot from cache, explicitly query the server once
+            if (snap.isEmpty && snap.metadata.isFromCache) {
+                ensureNetworkEnabled()
+                snap = db.collection("players").get(Source.SERVER).await()
+            }
+            val list = snap.documents
+                .mapNotNull { parsePlayerProfileSafe(it) }
                 .sortedByDescending { it.coins }
             Result.success(list)
         } catch (e: CancellationException) {
@@ -853,7 +901,8 @@ class GameRepository(private val db: FirebaseFirestore) {
     suspend fun adminFetchCachedPlayers(): List<PlayerProfile> {
         return try {
             db.collection("players").get(Source.CACHE).await()
-                .toObjects(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+                .documents
+                .mapNotNull { parsePlayerProfileSafe(it) }
                 .sortedByDescending { it.coins }
         } catch (e: CancellationException) {
             throw e

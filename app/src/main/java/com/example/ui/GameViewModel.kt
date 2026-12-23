@@ -605,7 +605,7 @@ class GameViewModel(
             returnScreen = current
         }
         _currentScreen.value = screen
-        if (screen == AppScreen.ADMIN && _isAdmin.value) {
+        if (screen == AppScreen.ADMIN) {
             refreshAdminData()
         }
         if (screen == AppScreen.PVP) {
@@ -1377,7 +1377,16 @@ class GameViewModel(
     private var adminRefreshJob: Job? = null
 
     fun refreshAdminData() {
-        if (!_isAdmin.value && !repository.isOwnerAccount()) return
+        if (isOffline) {
+            _adminError.value = "Офлайн-режим: список игроков доступен только после входа через Google."
+            _adminLoading.value = false
+            return
+        }
+        if (!_isAdmin.value && !repository.isOwnerAccount()) {
+            _adminError.value = "Нет подтверждённых прав администратора. Проверьте вход под аккаунтом владельца."
+            _adminLoading.value = false
+            return
+        }
         if (repository.isOwnerAccount() && !_isAdmin.value) {
             _isOwner.value = true
             _isAdmin.value = true
@@ -1410,8 +1419,13 @@ class GameViewModel(
                     repository.adminFetchAllPlayers()
                 }
                 if (pRes != null && pRes.isSuccess) {
-                    _adminPlayers.value = pRes.getOrDefault(emptyList())
-                    _adminError.value = null
+                    val fetched = pRes.getOrDefault(emptyList())
+                    _adminPlayers.value = fetched
+                    _adminError.value = if (fetched.isEmpty()) {
+                        "Сервер вернул 0 игроков. Убедитесь, что игроки входили в онлайн-режиме."
+                    } else {
+                        null
+                    }
                 } else {
                     if (_adminPlayers.value.isEmpty()) {
                         val cached = repository.adminFetchCachedPlayers()
