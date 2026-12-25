@@ -642,28 +642,34 @@ fun DrawScope.drawBreakableWall(bw: com.example.game.RuntimeBreakable) {
     }
 }
 
-fun DrawScope.drawRemotePlayer(rp: RoomPlayer) {
+fun DrawScope.drawRemotePlayer(
+    rp: RoomPlayer,
+    renderX: Float = rp.x.toFloat(),
+    renderY: Float = rp.y.toFloat(),
+    renderAimAngle: Float = rp.aimAngle.toFloat(),
+    walkCycle: Float = 0f,
+    isMoving: Boolean = false,
+    muzzleFlash: Float = if (rp.shooting) 0.08f else 0f
+) {
     if (!rp.alive) return
-    val x = rp.x.toFloat()
-    val y = rp.y.toFloat()
     drawTopDownPlayer(
-        x = x,
-        y = y,
-        aimAngle = rp.aimAngle.toFloat(),
-        walkCycle = 0f,
-        isMoving = false,
+        x = renderX,
+        y = renderY,
+        aimAngle = renderAimAngle,
+        walkCycle = walkCycle,
+        isMoving = isMoving,
         skinHex = rp.skinColor,
         hairStyle = rp.hairStyle.toInt(),
         hairHex = rp.hairColor,
         outfitHex = rp.outfitColor,
         weaponId = rp.weaponId,
         hitFlash = 0f,
-        muzzleFlash = if (rp.shooting) 0.08f else 0f,
+        muzzleFlash = muzzleFlash,
         isLocal = false
     )
     val pct = if (rp.maxHp > 0) (rp.hp.toFloat() / rp.maxHp).coerceIn(0f, 1f) else 1f
-    drawRect(Color(0xFF0D0F10), Offset(x - 20f, y - 30f), Size(40f, 5f))
-    drawRect(Color(0xFF22C55E), Offset(x - 19f, y - 29f), Size(38f * pct, 3f))
+    drawRect(Color(0xFF0D0F10), Offset(renderX - 20f, renderY - 30f), Size(40f, 5f))
+    drawRect(Color(0xFF22C55E), Offset(renderX - 19f, renderY - 29f), Size(38f * pct, 3f))
 }
 
 fun DrawScope.drawMinimapOverlay(
@@ -679,7 +685,8 @@ fun DrawScope.drawMinimapOverlay(
     boss: BossEntity,
     explored: BooleanArray,
     gridSize: Int,
-    pings: List<com.example.game.WorldPing> = emptyList()
+    pings: List<com.example.game.WorldPing> = emptyList(),
+    remotePositions: Map<String, Offset>? = null
 ) {
     val scale = mapSizePx / worldSize
     drawRoundRect(Color(0xFF141718).copy(alpha = 0.92f), topLeft, Size(mapSizePx, mapSizePx), CornerRadius(4f))
@@ -729,7 +736,10 @@ fun DrawScope.drawMinimapOverlay(
     }
     remotePlayers.forEach { rp ->
         if (rp.alive) {
-            drawCircle(Color(0xFF22C55E), radius = 3.2f, center = Offset(topLeft.x + rp.x.toFloat() * scale, topLeft.y + rp.y.toFloat() * scale))
+            val pos = remotePositions?.get(rp.userId)
+            val rx = pos?.x ?: rp.x.toFloat()
+            val ry = pos?.y ?: rp.y.toFloat()
+            drawCircle(Color(0xFF22C55E), radius = 3.2f, center = Offset(topLeft.x + rx * scale, topLeft.y + ry * scale))
         }
     }
     drawCircle(Color(0xFFFFD580), radius = 3.8f, center = Offset(topLeft.x + playerX * scale, topLeft.y + playerY * scale))

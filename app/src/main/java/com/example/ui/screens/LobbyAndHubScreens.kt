@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SportsEsports
@@ -381,7 +382,10 @@ fun ShopScreen(
     onBuyConsumable: (String) -> Unit,
     onBuyDrone: (String) -> Unit,
     onBuyCosmetic: (String) -> Unit,
-    onUpgrade: (statKey: String, label: String) -> Unit
+    onUpgrade: (statKey: String, label: String) -> Unit,
+    shopBusy: Boolean = false,
+    shopError: String? = null,
+    onDismissShopError: () -> Unit = {}
 ) {
     BackHandler { onBack() }
     var tab by remember { mutableIntStateOf(0) }
@@ -405,6 +409,40 @@ fun ShopScreen(
                 Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Прокачка") })
             }
 
+            if (shopBusy) {
+                LinearProgressIndicator(
+                    color = AmberGold,
+                    trackColor = SlateSurface,
+                    modifier = Modifier.fillMaxWidth().height(3.dp)
+                )
+            }
+
+            if (!shopError.isNullOrBlank()) {
+                Surface(
+                    color = DangerCrimson.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .border(1.dp, DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = shopError,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismissShopError) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть ошибку", tint = Color.White)
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -426,6 +464,7 @@ fun ShopScreen(
                             rarityColor = if (w.oneShot) DangerCrimson else w.rarity.color,
                             canAfford = profile.coins >= w.price,
                             alreadyOwned = owned,
+                            busy = shopBusy,
                             weaponId = w.id,
                             onBuy = { onBuyWeapon(w.id) }
                         )
@@ -444,6 +483,7 @@ fun ShopScreen(
                             rarityColor = a.rarity.color,
                             canAfford = profile.coins >= a.price,
                             alreadyOwned = owned,
+                            busy = shopBusy,
                             armorColorHex = a.colorHex,
                             onBuy = { onBuyArmor(a.id) }
                         )
@@ -464,6 +504,7 @@ fun ShopScreen(
                             rarityColor = c.rarity.color,
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = false,
+                            busy = shopBusy,
                             consumableId = c.id,
                             onBuy = { onBuyConsumable(c.id) }
                         )
@@ -481,6 +522,7 @@ fun ShopScreen(
                             rarityColor = d.rarity.color,
                             canAfford = profile.coins >= d.price,
                             alreadyOwned = owned,
+                            busy = shopBusy,
                             onBuy = { onBuyDrone(d.id) }
                         )
                     }
@@ -497,6 +539,7 @@ fun ShopScreen(
                             rarityColor = c.rarity.color,
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = owned,
+                            busy = shopBusy,
                             onBuy = { onBuyCosmetic(c.id) }
                         )
                     }
@@ -531,11 +574,18 @@ fun ShopScreen(
                                 )
                                 Button(
                                     onClick = { onUpgrade(key, label) },
-                                    enabled = !maxed && profile.coins >= cost,
+                                    enabled = !maxed && profile.coins >= cost && !shopBusy,
                                     colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
                                     modifier = Modifier.fillMaxWidth().height(48.dp)
                                 ) {
-                                    Text(if (maxed) "МАКСИМУМ" else "УЛУЧШИТЬ ЗА $cost 🪙", style = MaterialTheme.typography.labelLarge)
+                                    Text(
+                                        when {
+                                            maxed -> "МАКСИМУМ"
+                                            shopBusy -> "ПОКУПКА..."
+                                            else -> "УЛУЧШИТЬ ЗА $cost 🪙"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
                                 }
                             }
                         }
@@ -557,6 +607,7 @@ private fun ShopItemCard(
     rarityColor: Color,
     canAfford: Boolean,
     alreadyOwned: Boolean,
+    busy: Boolean = false,
     weaponId: String? = null,
     armorColorHex: String? = null,
     consumableId: String? = null,
@@ -609,13 +660,20 @@ private fun ShopItemCard(
             Text(statText, style = MaterialTheme.typography.labelLarge, color = rarityColor)
             Button(
                 onClick = onBuy,
-                enabled = !alreadyOwned && canAfford,
+                enabled = !alreadyOwned && canAfford && !busy,
                 shape = RoundedCornerShape(4.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = if (alreadyOwned) SlateRaised else AmberGold, contentColor = VoidBg),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 val formattedPrice = price.toString().reversed().chunked(3).joinToString(" ").reversed()
-                Text(if (alreadyOwned) "УЖЕ В ИНВЕНТАРЕ" else "КУПИТЬ ЗА $formattedPrice 🪙", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    when {
+                        alreadyOwned -> "УЖЕ В ИНВЕНТАРЕ"
+                        busy -> "ПОКУПКА..."
+                        else -> "КУПИТЬ ЗА $formattedPrice 🪙"
+                    },
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }

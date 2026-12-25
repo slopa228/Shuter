@@ -50,6 +50,52 @@ class GameRepository(private val db: FirebaseFirestore) {
     private fun safeNickname(raw: String, fallback: String = "Боец"): String =
         raw.trim().take(20).let { if (it.length < 2) fallback else it }
 
+    private fun parseCoinLong(raw: Any?): Long? = when (raw) {
+        is Long -> raw
+        is Int -> raw.toLong()
+        is Double -> if (raw.isFinite()) raw.toLong() else null
+        is Float -> if (raw.isFinite()) raw.toLong() else null
+        is Number -> raw.toLong()
+        is String -> raw.trim().replace(" ", "").toLongOrNull()
+        else -> null
+    }
+
+    private suspend fun <T> withFirestoreRetry(block: suspend () -> T): T {
+        return try {
+            block()
+        } catch (e: FirebaseFirestoreException) {
+            when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                    try {
+                        auth.currentUser?.getIdToken(true)?.await()
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Exception) {
+                    }
+                    block()
+                }
+                FirebaseFirestoreException.Code.UNAVAILABLE,
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> {
+                    ensureNetworkEnabled()
+                    block()
+                }
+                else -> throw e
+            }
+        }
+    }
+
+    private fun explainPurchaseError(e: FirebaseFirestoreException): String = when (e.code) {
+        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+            "База отклонила покупку (PERMISSION_DENIED). Проверьте, что аккаунт не заблокирован, ник 2–20 символов и баланс от 0 до 1 000 000 000 🪙."
+        FirebaseFirestoreException.Code.NOT_FOUND ->
+            "Профиль игрока не найден в базе. Перезайдите в аккаунт."
+        FirebaseFirestoreException.Code.UNAVAILABLE,
+        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+            "UNAVAILABLE:${e.localizedMessage ?: "нет связи с Firestore"}"
+        else ->
+            "Ошибка покупки (${e.code}): ${e.localizedMessage ?: "неизвестная ошибка"}"
+    }
+
     // --- ADMIN VERIFICATION (mirrors firestore.rules isAdmin()) ---
     suspend fun checkAdminAccess(): Boolean {
         return try {
@@ -275,39 +321,44 @@ class GameRepository(private val db: FirebaseFirestore) {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
         val colPath = "players/$uid/inventory"
         return try {
+            ensureNetworkEnabled()
             val colRef = db.collection("players").document(uid).collection("inventory")
-            // Check if item already owned -> increment quantity
-            val existingQuery = colRef.whereEqualTo("itemDefId", itemDefId).get().await()
-            if (!existingQuery.isEmpty) {
-                val doc = existingQuery.documents.first()
-                val curQty = (doc.getLong("quantity") ?: 1L)
-                doc.reference.update(
-                    mapOf(
-                        "quantity" to (curQty + quantity).coerceAtMost(999L),
+            withFirestoreRetry {
+                val existingQuery = colRef.whereEqualTo("itemDefId", itemDefId).get().await()
+                if (!existingQuery.isEmpty) {
+                    val doc = existingQuery.documents.first()
+                    val curQty = (parseCoinLong(doc.get("quantity")) ?: 1L).coerceAtLeast(0L)
+                    doc.reference.update(
+                        mapOf(
+                            "quantity" to (curQty + quantity).coerceAtMost(999L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    val newDocId = "item_${itemDefId}_${UUID.randomUUID().toString().take(6)}"
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "itemDefId" to itemDefId,
+                        "name" to name.take(60),
+                        "category" to category,
+                        "rarity" to rarity,
+                        "damage" to damage.coerceIn(0, 500).toLong(),
+                        "defense" to defense.coerceIn(0, 200).toLong(),
+                        "bonusHp" to bonusHp.coerceIn(0, 500).toLong(),
+                        "quantity" to quantity.coerceIn(1, 999).toLong(),
+                        "equipped" to equipped,
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
-            } else {
-                val newDocId = "item_${itemDefId}_${UUID.randomUUID().toString().take(6)}"
-                val payload = mapOf(
-                    "userId" to uid,
-                    "itemDefId" to itemDefId,
-                    "name" to name.take(60),
-                    "category" to category,
-                    "rarity" to rarity,
-                    "damage" to damage.coerceIn(0, 500),
-                    "defense" to defense.coerceIn(0, 200),
-                    "bonusHp" to bonusHp.coerceIn(0, 500),
-                    "quantity" to quantity.coerceIn(1, 999),
-                    "equipped" to equipped,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                colRef.document(newDocId).set(payload).await()
+                    colRef.document(newDocId).set(payload).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.WRITE, colPath)
+            Result.failure(IllegalStateException(explainPurchaseError(e), e))
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, colPath)
             Result.failure(e)
@@ -430,63 +481,170 @@ class GameRepository(private val db: FirebaseFirestore) {
         bonusHp: Int,
         price: Int
     ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        if (currentProfile.coins < price) return Result.failure(IllegalStateException("Недостаточно монет"))
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован — войдите через Google."))
+        if (price < 0) return Result.failure(IllegalArgumentException("Некорректная цена товара"))
         return try {
             ensureNetworkEnabled()
             val playerRef = db.collection("players").document(uid)
-            playerRef.update(
-                mapOf(
-                    "coins" to (currentProfile.coins - price),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            val addRes = addInventoryItem(itemDefId, name, category, rarity, damage, defense, bonusHp, quantity = 1, equipped = false)
-            if (addRes.isFailure) {
-                // Refund coins if adding to inventory failed
+            val invCol = playerRef.collection("inventory")
+
+            val existingSnap = withFirestoreRetry {
                 try {
-                    playerRef.update(
-                        mapOf("coins" to currentProfile.coins, "updatedAt" to FieldValue.serverTimestamp())
-                    ).await()
-                } catch (_: Exception) {
+                    invCol.whereEqualTo("itemDefId", itemDefId).get(Source.SERVER).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                        invCol.whereEqualTo("itemDefId", itemDefId).get(Source.DEFAULT).await()
+                    } else {
+                        throw e
+                    }
                 }
-                return addRes
+            }
+            val existingRef = existingSnap.documents.firstOrNull()?.reference
+            if (category != "CONSUMABLE" && existingRef != null) {
+                return Result.failure(IllegalStateException("Предмет уже есть в инвентаре"))
+            }
+
+            withFirestoreRetry {
+                db.runTransaction { tx ->
+                    val pSnap = tx.get(playerRef)
+                    val invSnap = existingRef?.let { tx.get(it) }
+                    if (!pSnap.exists()) {
+                        throw IllegalStateException("Профиль игрока не найден в базе. Перезайдите в аккаунт.")
+                    }
+                    if (pSnap.getBoolean("banned") == true) {
+                        throw IllegalStateException("Аккаунт заблокирован — покупки недоступны.")
+                    }
+                    val serverCoins = parseCoinLong(pSnap.get("coins"))
+                        ?: throw IllegalStateException("Поле coins в базе имеет неверный формат (нужно целое число).")
+                    if (serverCoins > MAX_COINS) {
+                        throw IllegalStateException("На балансе больше 1 000 000 000 🪙 — уменьшите значение в базе или админ-панели.")
+                    }
+                    if (serverCoins < price.toLong()) {
+                        throw IllegalStateException("Недостаточно монет (на сервере: $serverCoins 🪙, нужно: $price 🪙).")
+                    }
+                    if (category != "CONSUMABLE" && invSnap?.exists() == true) {
+                        throw IllegalStateException("Предмет уже есть в инвентаре")
+                    }
+                    val nextCoins = (serverCoins - price.toLong()).coerceAtLeast(0L)
+
+                    tx.update(
+                        playerRef,
+                        mapOf(
+                            "coins" to nextCoins,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    if (invSnap != null && invSnap.exists()) {
+                        val curQty = (parseCoinLong(invSnap.get("quantity")) ?: 1L).coerceAtLeast(0L)
+                        if (curQty >= 999L) {
+                            throw IllegalStateException("Максимум 999 шт. этого предмета в инвентаре.")
+                        }
+                        tx.update(
+                            invSnap.reference,
+                            mapOf(
+                                "quantity" to (curQty + 1L).coerceAtMost(999L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        val newDocId = "item_${itemDefId}_${UUID.randomUUID().toString().take(6)}"
+                        val payload = mapOf(
+                            "userId" to uid,
+                            "itemDefId" to itemDefId,
+                            "name" to name.take(60),
+                            "category" to category,
+                            "rarity" to rarity,
+                            "damage" to damage.coerceIn(0, 500).toLong(),
+                            "defense" to defense.coerceIn(0, 200).toLong(),
+                            "bonusHp" to bonusHp.coerceIn(0, 500).toLong(),
+                            "quantity" to 1L,
+                            "equipped" to false,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        tx.set(invCol.document(newDocId), payload)
+                    }
+                    nextCoins
+                }.await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: FirebaseFirestoreException) {
             handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
-            Result.failure(e)
+            Result.failure(IllegalStateException(explainPurchaseError(e), e))
+        } catch (e: Exception) {
+            val causeFs = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (causeFs != null) {
+                handleFirestoreError(causeFs, OperationType.UPDATE, "players/$uid")
+                Result.failure(IllegalStateException(explainPurchaseError(causeFs), causeFs))
+            } else {
+                handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
+                Result.failure(e)
+            }
         }
     }
 
     suspend fun buyUpgrade(profile: PlayerProfile, stat: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val currentTier = when (stat) {
-            "hpUpgrade" -> profile.hpUpgrade.toInt()
-            "speedUpgrade" -> profile.speedUpgrade.toInt()
-            "damageUpgrade" -> profile.damageUpgrade.toInt()
-            "defenseUpgrade" -> profile.defenseUpgrade.toInt()
-            else -> return Result.failure(IllegalArgumentException("Неизвестный параметр"))
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован — войдите через Google."))
+        if (stat !in setOf("hpUpgrade", "speedUpgrade", "damageUpgrade", "defenseUpgrade")) {
+            return Result.failure(IllegalArgumentException("Неизвестный параметр"))
         }
-        if (currentTier >= 10) return Result.failure(IllegalStateException("Максимальный уровень"))
-        val cost = GameCatalog.upgradeCost(currentTier)
-        if (profile.coins < cost) return Result.failure(IllegalStateException("Недостаточно монет"))
         return try {
-            db.collection("players").document(uid).update(
-                mapOf(
-                    "coins" to (profile.coins - cost),
-                    stat to (currentTier + 1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            ensureNetworkEnabled()
+            val playerRef = db.collection("players").document(uid)
+            withFirestoreRetry {
+                db.runTransaction { tx ->
+                    val pSnap = tx.get(playerRef)
+                    if (!pSnap.exists()) {
+                        throw IllegalStateException("Профиль игрока не найден в базе. Перезайдите в аккаунт.")
+                    }
+                    if (pSnap.getBoolean("banned") == true) {
+                        throw IllegalStateException("Аккаунт заблокирован — улучшения недоступны.")
+                    }
+                    val serverCoins = parseCoinLong(pSnap.get("coins"))
+                        ?: throw IllegalStateException("Поле coins в базе имеет неверный формат (нужно целое число).")
+                    if (serverCoins > MAX_COINS) {
+                        throw IllegalStateException("На балансе больше 1 000 000 000 🪙 — уменьшите значение в базе или админ-панели.")
+                    }
+                    val currentTier = (parseCoinLong(pSnap.get(stat)) ?: 0L).toInt().coerceIn(0, 10)
+                    if (currentTier >= 10) {
+                        throw IllegalStateException("Достигнут максимальный уровень (10/10).")
+                    }
+                    val cost = GameCatalog.upgradeCost(currentTier).toLong()
+                    if (serverCoins < cost) {
+                        throw IllegalStateException("Недостаточно монет (на сервере: $serverCoins 🪙, нужно: $cost 🪙).")
+                    }
+                    tx.update(
+                        playerRef,
+                        mapOf(
+                            "coins" to (serverCoins - cost).coerceAtLeast(0L),
+                            stat to (currentTier + 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    currentTier + 1L
+                }.await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: FirebaseFirestoreException) {
             handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
-            Result.failure(e)
+            Result.failure(IllegalStateException(explainPurchaseError(e), e))
+        } catch (e: Exception) {
+            val causeFs = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (causeFs != null) {
+                handleFirestoreError(causeFs, OperationType.UPDATE, "players/$uid")
+                Result.failure(IllegalStateException(explainPurchaseError(causeFs), causeFs))
+            } else {
+                handleFirestoreError(e, OperationType.UPDATE, "players/$uid")
+                Result.failure(e)
+            }
         }
     }
 

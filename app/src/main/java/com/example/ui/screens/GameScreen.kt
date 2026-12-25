@@ -117,11 +117,36 @@ import com.example.ui.theme.SlateBorder
 import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.VoidBg
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.random.Random
+
+private class RemotePlayerSmoothState(
+    var x: Float,
+    var y: Float,
+    var aimAngle: Float,
+    var targetX: Float,
+    var targetY: Float,
+    var targetAimAngle: Float,
+    var walkCycle: Float = 0f,
+    var isMoving: Boolean = false,
+    var moveHoldTimer: Float = 0f,
+    var muzzleFlash: Float = 0f,
+    var shooting: Boolean = false,
+    var alive: Boolean = true
+)
+
+private fun lerpAngleRad(current: Float, target: Float, alpha: Float): Float {
+    var diff = (target - current) % (2f * PI.toFloat())
+    if (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+    if (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+    return current + diff * alpha
+}
 
 private data class HudSnapshot(
     val hp: Int = 115,
@@ -256,10 +281,66 @@ fun GameScreen(
     val conePath = remember { Path() }
     val arrowPath = remember { Path() }
 
+    val otherPlayers = remember(remotePlayers, currentUserId) {
+        remotePlayers.filter { it.userId != currentUserId }
+    }
+    val remoteSmoothStates = remember { mutableMapOf<String, RemotePlayerSmoothState>() }
+    val remoteMinimapPositions = remember { mutableMapOf<String, Offset>() }
+
+    LaunchedEffect(otherPlayers) {
+        val activeIds = HashSet<String>(otherPlayers.size)
+        for (rp in otherPlayers) {
+            activeIds.add(rp.userId)
+            val tx = rp.x.toFloat()
+            val ty = rp.y.toFloat()
+            val ta = rp.aimAngle.toFloat()
+            val existing = remoteSmoothStates[rp.userId]
+            if (existing == null) {
+                remoteSmoothStates[rp.userId] = RemotePlayerSmoothState(
+                    x = tx,
+                    y = ty,
+                    aimAngle = ta,
+                    targetX = tx,
+                    targetY = ty,
+                    targetAimAngle = ta,
+                    shooting = rp.shooting,
+                    alive = rp.alive
+                )
+            } else {
+                val dist = hypot(tx - existing.x, ty - existing.y)
+                val shouldSnap = (!existing.alive && rp.alive) || dist > 420f
+                existing.targetX = tx
+                existing.targetY = ty
+                existing.targetAimAngle = ta
+                existing.shooting = rp.shooting
+                existing.alive = rp.alive
+                if (rp.shooting) existing.muzzleFlash = max(existing.muzzleFlash, 0.09f)
+                if (shouldSnap) {
+                    existing.x = tx
+                    existing.y = ty
+                    existing.aimAngle = ta
+                    existing.isMoving = false
+                    existing.moveHoldTimer = 0f
+                } else if (dist > 2.0f) {
+                    existing.moveHoldTimer = 0.16f
+                }
+            }
+        }
+        val it = remoteSmoothStates.keys.iterator()
+        while (it.hasNext()) {
+            if (it.next() !in activeIds) it.remove()
+        }
+    }
+
     LaunchedEffect(engine, profile.equippedWeaponId, heroClass) {
         var lastNanos = 0L
         var syncAccum = 0f
         var hudAccum = 0f
+        var lastSentX = engine.playerX
+        var lastSentY = engine.playerY
+        var lastSentAim = engine.aimAngle
+        var lastSentFiring = false
+        var lastSentAlive = engine.alive
         while (true) {
             withFrameNanos { nanos ->
                 if (lastNanos == 0L) {
@@ -270,9 +351,44 @@ fun GameScreen(
                 lastNanos = nanos
                 elapsedSec += dt
                 val syncBoss = engine.step(dt, joyX, joyY, firing, profile, aimX, aimY)
+                if (remoteSmoothStates.isNotEmpty()) {
+                    val posAlpha = 1f - exp(-12f * dt)
+                    val aimAlpha = 1f - exp(-16f * dt)
+                    for (st in remoteSmoothStates.values) {
+                        val prevX = st.x
+                        val prevY = st.y
+                        st.x += (st.targetX - st.x) * posAlpha
+                        st.y += (st.targetY - st.y) * posAlpha
+                        st.aimAngle = lerpAngleRad(st.aimAngle, st.targetAimAngle, aimAlpha)
+                        val moved = hypot(st.x - prevX, st.y - prevY)
+                        if (moved > 0.25f || hypot(st.targetX - st.x, st.targetY - st.y) > 2.5f) {
+                            st.moveHoldTimer = 0.14f
+                        } else if (st.moveHoldTimer > 0f) {
+                            st.moveHoldTimer = max(0f, st.moveHoldTimer - dt)
+                        }
+                        st.isMoving = st.moveHoldTimer > 0f && st.alive
+                        if (st.isMoving) {
+                            st.walkCycle += dt * 11f
+                        }
+                        if (st.muzzleFlash > 0f) st.muzzleFlash = max(0f, st.muzzleFlash - dt)
+                        if (st.shooting && st.alive) st.muzzleFlash = max(st.muzzleFlash, 0.08f)
+                    }
+                }
                 syncAccum += dt
-                if (syncAccum >= 0.25f || syncBoss) {
+                val movedSinceSync = hypot(engine.playerX - lastSentX, engine.playerY - lastSentY) > 2.5f
+                val aimChangedSinceSync = abs(engine.aimAngle - lastSentAim) > 0.06f
+                val stateChanged = (firing != lastSentFiring) || (engine.alive != lastSentAlive)
+                val shouldSync = syncBoss ||
+                    stateChanged ||
+                    ((movedSinceSync || aimChangedSinceSync || firing) && syncAccum >= 0.12f) ||
+                    syncAccum >= 0.85f
+                if (shouldSync) {
                     syncAccum = 0f
+                    lastSentX = engine.playerX
+                    lastSentY = engine.playerY
+                    lastSentAim = engine.aimAngle
+                    lastSentFiring = firing
+                    lastSentAlive = engine.alive
                     onSyncTick(firing, syncBoss)
                 }
                 hudAccum += dt
@@ -335,9 +451,6 @@ fun GameScreen(
         label = "bossHpProgress"
     )
 
-    val otherPlayers = remember(remotePlayers, currentUserId) {
-        remotePlayers.filter { it.userId != currentUserId }
-    }
     val weapon = GameCatalog.weaponById(profile.equippedWeaponId)
     val latestEventText = recentEvents.firstOrNull { it.message.isNotBlank() }?.message
     val droneDef = remember(extras.equippedDroneId) { ExtraCatalog.droneById(extras.equippedDroneId) }
@@ -430,10 +543,27 @@ fun GameScreen(
                     drawContext.canvas.nativeCanvas.drawText(pg.text, pg.x, pg.y - 44f, pingPaint)
                 }
 
-                // Remote online players (reuses hoisted playerNamePaint)
+                // Remote online players (smoothed 60 FPS position, aim & walk cycle)
                 otherPlayers.forEach { rp ->
-                    drawRemotePlayer(rp)
-                    drawContext.canvas.nativeCanvas.drawText(rp.nickname, rp.x.toFloat(), rp.y.toFloat() - 36f, playerNamePaint)
+                    val st = remoteSmoothStates[rp.userId]
+                    val rx = st?.x ?: rp.x.toFloat()
+                    val ry = st?.y ?: rp.y.toFloat()
+                    val ra = st?.aimAngle ?: rp.aimAngle.toFloat()
+                    val wc = st?.walkCycle ?: 0f
+                    val mv = st?.isMoving ?: false
+                    val mf = st?.muzzleFlash ?: (if (rp.shooting) 0.08f else 0f)
+                    drawRemotePlayer(
+                        rp = rp,
+                        renderX = rx,
+                        renderY = ry,
+                        renderAimAngle = ra,
+                        walkCycle = wc,
+                        isMoving = mv,
+                        muzzleFlash = mf
+                    )
+                    if (rp.alive) {
+                        drawContext.canvas.nativeCanvas.drawText(rp.nickname, rx, ry - 36f, playerNamePaint)
+                    }
                 }
 
                 // Companion drone
@@ -546,6 +676,10 @@ fun GameScreen(
             if (showMinimap) {
                 val mapPx = if (isLandscape) 104.dp.toPx() else 112.dp.toPx()
                 val topOffset = if (isLandscape) 66.dp.toPx() else 112.dp.toPx()
+                remoteMinimapPositions.clear()
+                remoteSmoothStates.forEach { (uid, st) ->
+                    remoteMinimapPositions[uid] = Offset(st.x, st.y)
+                }
                 drawMinimapOverlay(
                     topLeft = Offset(size.width - mapPx - 12.dp.toPx(), topOffset),
                     mapSizePx = mapPx,
@@ -559,7 +693,8 @@ fun GameScreen(
                     boss = engine.boss,
                     explored = engine.exploredGrid(),
                     gridSize = engine.gridSize,
-                    pings = engine.worldPings
+                    pings = engine.worldPings,
+                    remotePositions = remoteMinimapPositions
                 )
             }
         }

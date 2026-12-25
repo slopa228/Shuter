@@ -157,6 +157,16 @@ class GameViewModel(
     private val _coinActionStatus = MutableStateFlow<CoinActionStatus?>(null)
     val coinActionStatus: StateFlow<CoinActionStatus?> = _coinActionStatus.asStateFlow()
 
+    private val _shopBusy = MutableStateFlow(false)
+    val shopBusy: StateFlow<Boolean> = _shopBusy.asStateFlow()
+
+    private val _shopError = MutableStateFlow<String?>(null)
+    val shopError: StateFlow<String?> = _shopError.asStateFlow()
+
+    fun clearShopError() {
+        _shopError.value = null
+    }
+
     private val _cameraZoom = MutableStateFlow(0.95f)
     val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
 
@@ -1116,74 +1126,111 @@ class GameViewModel(
         }
     }
 
-    fun buyWeapon(weaponId: String) {
-        val p = profileState.value ?: return
-        val w = GameCatalog.weaponById(weaponId)
-        if (offlineStore != null) {
-            val res = offlineStore.buyShopItem(w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price)
-            if (res.isSuccess) showMessage("Куплено: ${w.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+    private fun performPurchase(
+        successMsg: String,
+        fallbackError: String,
+        onAfterSuccess: () -> Unit = {},
+        offlineBlock: () -> Result<Unit>,
+        onlineBlock: suspend (PlayerProfile) -> Result<Unit>
+    ) {
+        if (_shopBusy.value) return
+        val p = profileState.value
+        if (p == null) {
+            val msg = "Профиль ещё загружается из базы — подождите пару секунд и попробуйте снова."
+            _shopError.value = msg
+            showMessage(msg)
             return
         }
-        viewModelScope.launch {
-            val res = repository.buyShopItem(p, w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price)
-            if (res.isSuccess) showMessage("Куплено: ${w.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
+        _shopError.value = null
+        if (offlineStore != null) {
+            val res = offlineBlock()
+            if (res.isSuccess) {
+                onAfterSuccess()
+                showMessage(successMsg)
+            } else {
+                val msg = res.exceptionOrNull()?.localizedMessage ?: fallbackError
+                _shopError.value = msg
+                showMessage(msg)
+            }
+            return
         }
+        _shopBusy.value = true
+        viewModelScope.launch {
+            try {
+                val res = withTimeoutOrNull(15_000L) { onlineBlock(p) }
+                when {
+                    res == null -> {
+                        val msg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут покупки")
+                        _shopError.value = msg
+                        showMessage(msg)
+                    }
+                    res.isSuccess -> {
+                        _shopError.value = null
+                        onAfterSuccess()
+                        showMessage(successMsg)
+                    }
+                    else -> {
+                        val rawMsg = res.exceptionOrNull()?.localizedMessage ?: fallbackError
+                        val msg = if (rawMsg.startsWith("UNAVAILABLE:")) {
+                            NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
+                        } else {
+                            rawMsg
+                        }
+                        _shopError.value = msg
+                        showMessage(msg)
+                    }
+                }
+            } finally {
+                _shopBusy.value = false
+            }
+        }
+    }
+
+    fun buyWeapon(weaponId: String) {
+        val w = GameCatalog.weaponById(weaponId)
+        performPurchase(
+            successMsg = "Куплено: ${w.name}",
+            fallbackError = "Ошибка покупки",
+            offlineBlock = { offlineStore!!.buyShopItem(w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price) },
+            onlineBlock = { p -> repository.buyShopItem(p, w.id, w.name, "WEAPON", w.rarity.name, w.damage, 0, 0, w.price) }
+        )
     }
 
     fun buyArmor(armorId: String) {
-        val p = profileState.value ?: return
         val a = GameCatalog.armorById(armorId) ?: return
-        if (offlineStore != null) {
-            val res = offlineStore.buyShopItem(a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price)
-            if (res.isSuccess) showMessage("Куплено: ${a.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-            return
-        }
-        viewModelScope.launch {
-            val res = repository.buyShopItem(p, a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price)
-            if (res.isSuccess) showMessage("Куплено: ${a.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-        }
+        performPurchase(
+            successMsg = "Куплено: ${a.name}",
+            fallbackError = "Ошибка покупки",
+            offlineBlock = { offlineStore!!.buyShopItem(a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price) },
+            onlineBlock = { p -> repository.buyShopItem(p, a.id, a.name, "ARMOR", a.rarity.name, 0, a.defense, a.bonusHp, a.price) }
+        )
     }
 
     fun buyConsumable(consumableId: String) {
-        val p = profileState.value ?: return
         val c = GameCatalog.consumableById(consumableId) ?: return
-        if (offlineStore != null) {
-            val res = offlineStore.buyShopItem(c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price)
-            if (res.isSuccess) showMessage("Куплено: ${c.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-            return
-        }
-        viewModelScope.launch {
-            val res = repository.buyShopItem(p, c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price)
-            if (res.isSuccess) showMessage("Куплено: ${c.name}")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-        }
+        performPurchase(
+            successMsg = "Куплено: ${c.name}",
+            fallbackError = "Ошибка покупки",
+            offlineBlock = { offlineStore!!.buyShopItem(c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price) },
+            onlineBlock = { p -> repository.buyShopItem(p, c.id, c.name, "CONSUMABLE", c.rarity.name, 0, c.healArmor, c.healHp, c.price) }
+        )
     }
 
     fun upgradeStat(statKey: String, labelRu: String) {
-        val p = profileState.value ?: return
-        if (offlineStore != null) {
-            val tier = when (statKey) {
-                "hpUpgrade" -> p.hpUpgrade.toInt()
-                "damageUpgrade" -> p.damageUpgrade.toInt()
-                "defenseUpgrade" -> p.defenseUpgrade.toInt()
-                "speedUpgrade" -> p.speedUpgrade.toInt()
-                else -> 0
-            }
-            val res = offlineStore.buyUpgrade(statKey, GameCatalog.upgradeCost(tier))
-            if (res.isSuccess) showMessage("Улучшено: $labelRu +1!")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не хватает монет")
-            return
+        val currentP = profileState.value
+        val tier = when (statKey) {
+            "hpUpgrade" -> currentP?.hpUpgrade?.toInt() ?: 0
+            "damageUpgrade" -> currentP?.damageUpgrade?.toInt() ?: 0
+            "defenseUpgrade" -> currentP?.defenseUpgrade?.toInt() ?: 0
+            "speedUpgrade" -> currentP?.speedUpgrade?.toInt() ?: 0
+            else -> 0
         }
-        viewModelScope.launch {
-            val res = repository.buyUpgrade(p, statKey)
-            if (res.isSuccess) showMessage("Улучшено: $labelRu +1!")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Не хватает монет")
-        }
+        performPurchase(
+            successMsg = "Улучшено: $labelRu +1!",
+            fallbackError = "Ошибка улучшения",
+            offlineBlock = { offlineStore!!.buyUpgrade(statKey, GameCatalog.upgradeCost(tier)) },
+            onlineBlock = { p -> repository.buyUpgrade(p, statKey) }
+        )
     }
 
     fun pushPresenceSnapshot(shooting: Boolean, syncBoss: Boolean) {
@@ -1244,27 +1291,14 @@ class GameViewModel(
     }
 
     fun buyDrone(droneId: String) {
-        val p = profileState.value ?: return
         val d = ExtraCatalog.droneById(droneId) ?: return
-        if (offlineStore != null) {
-            val res = offlineStore.buyShopItem(d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price)
-            if (res.isSuccess) {
-                extrasStore.setDrone(d.id)
-                showMessage("Куплен и активирован: ${d.name}")
-            } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки дрона")
-            }
-            return
-        }
-        viewModelScope.launch {
-            val res = repository.buyShopItem(p, d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price)
-            if (res.isSuccess) {
-                extrasStore.setDrone(d.id)
-                showMessage("Куплен и активирован: ${d.name}")
-            } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки дрона")
-            }
-        }
+        performPurchase(
+            successMsg = "Куплен и активирован: ${d.name}",
+            fallbackError = "Ошибка покупки дрона",
+            onAfterSuccess = { extrasStore.setDrone(d.id) },
+            offlineBlock = { offlineStore!!.buyShopItem(d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price) },
+            onlineBlock = { p -> repository.buyShopItem(p, d.id, d.name, "DRONE", d.rarity.name, d.damage, d.coinBonusPct, 0, d.price) }
+        )
     }
 
     fun equipDrone(droneId: String) {
@@ -1274,27 +1308,14 @@ class GameViewModel(
     }
 
     fun buyCosmetic(cosmeticId: String) {
-        val p = profileState.value ?: return
         val c = ExtraCatalog.cosmeticById(cosmeticId) ?: return
-        if (offlineStore != null) {
-            val res = offlineStore.buyShopItem(c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price)
-            if (res.isSuccess) {
-                equipCosmetic(c.id)
-                showMessage("Куплено: ${c.name}")
-            } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-            }
-            return
-        }
-        viewModelScope.launch {
-            val res = repository.buyShopItem(p, c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price)
-            if (res.isSuccess) {
-                equipCosmetic(c.id)
-                showMessage("Куплено: ${c.name}")
-            } else {
-                showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка покупки")
-            }
-        }
+        performPurchase(
+            successMsg = "Куплено: ${c.name}",
+            fallbackError = "Ошибка покупки",
+            onAfterSuccess = { equipCosmetic(c.id) },
+            offlineBlock = { offlineStore!!.buyShopItem(c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price) },
+            onlineBlock = { p -> repository.buyShopItem(p, c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price) }
+        )
     }
 
     fun equipCosmetic(cosmeticId: String) {

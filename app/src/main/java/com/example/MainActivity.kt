@@ -191,6 +191,8 @@ private fun AuthenticatedGameHost(
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val coinActionBusy by viewModel.coinActionBusy.collectAsStateWithLifecycle()
     val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
+    val shopBusy by viewModel.shopBusy.collectAsStateWithLifecycle()
+    val shopError by viewModel.shopError.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
     val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
@@ -294,7 +296,10 @@ private fun AuthenticatedGameHost(
                     onBuyConsumable = { viewModel.buyConsumable(it) },
                     onBuyDrone = { viewModel.buyDrone(it) },
                     onBuyCosmetic = { viewModel.buyCosmetic(it) },
-                    onUpgrade = { key, label -> viewModel.upgradeStat(key, label) }
+                    onUpgrade = { key, label -> viewModel.upgradeStat(key, label) },
+                    shopBusy = shopBusy,
+                    shopError = shopError,
+                    onDismissShopError = { viewModel.clearShopError() }
                 )
                 AppScreen.PVP -> PvpScreen(
                     engine = viewModel.pvpEngine,

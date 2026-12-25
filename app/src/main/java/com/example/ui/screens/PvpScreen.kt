@@ -384,7 +384,7 @@ private fun PvpArenaView(
                 if (!waitingForFriend) {
                     engine.step(dt, moveX, moveY, aimActive, aimX, aimY, firing, profile)
                     syncAccum += dt
-                    if (syncAccum >= 0.14f) {
+                    if (syncAccum >= 0.12f) {
                         syncAccum = 0f
                         onSyncTick(firing)
                     }

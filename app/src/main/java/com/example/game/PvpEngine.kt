@@ -12,6 +12,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -52,7 +53,12 @@ data class PvpOpponent(
     var hitFlash: Float = 0f,
     var muzzleFlash: Float = 0f,
     var walkCycle: Float = 0f,
-    var isMoving: Boolean = false
+    var isMoving: Boolean = false,
+    var targetX: Float = 1220f,
+    var targetY: Float = 500f,
+    var targetAimAngle: Float = PI.toFloat(),
+    var hasRemoteSnapshot: Boolean = false,
+    var moveHoldTimer: Float = 0f
 )
 
 class PvpEngine(
@@ -147,9 +153,17 @@ class PvpEngine(
                 weaponId = "plasma_rifle"
                 alive = true
                 hitFlash = 0f
+                targetX = 1220f
+                targetY = 500f
+                targetAimAngle = PI.toFloat()
+                hasRemoteSnapshot = false
+                moveHoldTimer = 0f
             }
             botRespawnTimer = 0f
             botFireTimer = 0.8f
+        } else {
+            opponent.hasRemoteSnapshot = false
+            opponent.moveHoldTimer = 0f
         }
     }
 
@@ -232,13 +246,26 @@ class PvpEngine(
         if (isBotMode) return
         val nx = remote.x.toFloat().coerceIn(38f, arenaWidth - 38f)
         val ny = remote.y.toFloat().coerceIn(38f, arenaHeight - 38f)
-        opponent.isMoving = hypot(nx - opponent.x, ny - opponent.y) > 1.5f
-        if (opponent.isMoving) opponent.walkCycle += 0.25f
+        val nAim = remote.aimAngle.toFloat()
+        val snapDistance = hypot(nx - opponent.x, ny - opponent.y)
+        val shouldSnap = !opponent.hasRemoteSnapshot ||
+            (!opponent.alive && remote.alive) ||
+            snapDistance > 360f
         opponent.userId = remote.userId
         opponent.nickname = remote.nickname
-        opponent.x += (nx - opponent.x) * 0.55f
-        opponent.y += (ny - opponent.y) * 0.55f
-        opponent.aimAngle = remote.aimAngle.toFloat()
+        opponent.targetX = nx
+        opponent.targetY = ny
+        opponent.targetAimAngle = nAim
+        opponent.hasRemoteSnapshot = true
+        if (shouldSnap) {
+            opponent.x = nx
+            opponent.y = ny
+            opponent.aimAngle = nAim
+            opponent.isMoving = false
+            opponent.moveHoldTimer = 0f
+        } else if (hypot(nx - opponent.x, ny - opponent.y) > 2.0f) {
+            opponent.moveHoldTimer = 0.16f
+        }
         opponent.hp = remote.hp.toInt().coerceAtLeast(0)
         opponent.maxHp = remote.maxHp.toInt().coerceAtLeast(1)
         opponent.armor = remote.armor.toInt().coerceAtLeast(0)
@@ -249,7 +276,15 @@ class PvpEngine(
         opponent.hairColor = remote.hairColor
         opponent.outfitColor = remote.outfitColor
         opponent.shooting = remote.shooting
+        if (remote.shooting) opponent.muzzleFlash = 0.1f
         opponent.alive = remote.alive
+    }
+
+    private fun lerpAngleRad(current: Float, target: Float, alpha: Float): Float {
+        var diff = (target - current) % (2f * PI.toFloat())
+        if (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+        if (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+        return current + diff * alpha
     }
 
     fun spawnRemoteShotVisual(sx: Float, sy: Float, angle: Float, weaponId: String) {
@@ -422,6 +457,27 @@ class PvpEngine(
 
         if (isBotMode) {
             updateBotOpponent(dt, profile)
+        } else if (opponent.hasRemoteSnapshot) {
+            val prevX = opponent.x
+            val prevY = opponent.y
+            val posAlpha = 1f - exp(-14f * dt)
+            val aimAlpha = 1f - exp(-18f * dt)
+            opponent.x += (opponent.targetX - opponent.x) * posAlpha
+            opponent.y += (opponent.targetY - opponent.y) * posAlpha
+            opponent.aimAngle = lerpAngleRad(opponent.aimAngle, opponent.targetAimAngle, aimAlpha)
+            val moved = hypot(opponent.x - prevX, opponent.y - prevY)
+            if (moved > 0.25f || hypot(opponent.targetX - opponent.x, opponent.targetY - opponent.y) > 2.5f) {
+                opponent.moveHoldTimer = 0.14f
+            } else if (opponent.moveHoldTimer > 0f) {
+                opponent.moveHoldTimer = max(0f, opponent.moveHoldTimer - dt)
+            }
+            opponent.isMoving = opponent.moveHoldTimer > 0f && opponent.alive
+            if (opponent.isMoving) {
+                opponent.walkCycle += dt * 11f
+            }
+            if (opponent.shooting && opponent.alive) {
+                opponent.muzzleFlash = max(opponent.muzzleFlash, 0.08f)
+            }
         }
 
         updateBullets(dt, profile)
