@@ -99,6 +99,7 @@ fun AdminPanelScreen(
     onInspect: (PlayerProfile) -> Unit,
     onCloseInspector: () -> Unit,
     onAdjustCoins: (PlayerProfile, Long, String) -> Unit,
+    onSetExactCoins: (PlayerProfile, Long, String) -> Unit = { _, _, _ -> },
     onToggleBan: (PlayerProfile) -> Unit,
     onToggleAdminRole: (PlayerProfile, Boolean) -> Unit,
     onToggleGodMode: () -> Unit,
@@ -669,7 +670,7 @@ fun AdminPanelScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = coinAmountText,
-                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(9) },
+                        onValueChange = { s -> coinAmountText = s.filter { it.isDigit() }.take(10) },
                         label = { Text("Сумма монет") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -715,6 +716,27 @@ fun AdminPanelScreen(
                             modifier = Modifier.weight(1f).height(48.dp).testTag("admin_take_coins_button")
                         ) {
                             Text("ЗАБРАТЬ -", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val exact = parsedAmt.coerceIn(0L, 1_000_000_000L)
+                                onSetExactCoins(target, exact, reasonText.ifBlank { "Установка баланса" })
+                            },
+                            enabled = !coinActionBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_set_coins_button")
+                        ) {
+                            Text("ПОСТАВИТЬ", color = ElectricCyan, style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSetExactCoins(target, 0L, "Сброс баланса до 0")
+                            },
+                            enabled = !coinActionBusy,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_reset_coins_button")
+                        ) {
+                            Text("СБРОСИТЬ ДО 0", color = AmberGold, style = MaterialTheme.typography.labelLarge, maxLines = 1, fontSize = 11.sp)
                         }
                     }
                     if (coinActionBusy) {

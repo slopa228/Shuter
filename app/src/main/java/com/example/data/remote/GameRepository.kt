@@ -255,7 +255,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         emitAll(
             db.collection("players").document(userId)
                 .snapshots()
-                .map { snap -> snap.toObject(PlayerProfile::class.java, ServerTimestampBehavior.ESTIMATE) }
+                .map { snap -> if (snap.exists()) parsePlayerProfileSafe(snap) else null }
                 .catch { error ->
                     safeCatchLog(error, OperationType.GET, path, userId)
                     throw error
@@ -657,13 +657,14 @@ class GameRepository(private val db: FirebaseFirestore) {
         chestsDelta: Int = 0
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val boundedCoins = coinDelta.coerceIn(0, 5000)
-        val newXp = profile.xp + xpDelta
+        val boundedCoins = coinDelta.coerceIn(0, 5000).toLong()
+        val nextCoins = (profile.coins.coerceIn(0L, MAX_COINS) + boundedCoins).coerceIn(0L, MAX_COINS)
+        val newXp = (profile.xp.coerceAtLeast(0L) + xpDelta.coerceAtLeast(0).toLong()).coerceIn(0L, 100_000_000L)
         val newLevel = (1L + newXp / 200L).coerceAtMost(999L)
         return try {
             db.collection("players").document(uid).update(
                 mapOf(
-                    "coins" to (profile.coins + boundedCoins),
+                    "coins" to nextCoins,
                     "xp" to newXp,
                     "level" to newLevel,
                     "totalKills" to (profile.totalKills + killsDelta),
@@ -1138,22 +1139,39 @@ class GameRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    suspend fun adminFetchPlayerProfileServer(targetUserId: String): PlayerProfile? {
+        return try {
+            val snap = db.collection("players").document(targetUserId).get(Source.SERVER).await()
+            if (snap.exists()) parsePlayerProfileSafe(snap) else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
         return try {
-            var snap = try {
-                db.collection("players").get().await()
+            val snap = try {
+                db.collection("players").get(Source.SERVER).await()
             } catch (e: FirebaseFirestoreException) {
-                if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
-                    ensureNetworkEnabled()
-                    db.collection("players").get(Source.SERVER).await()
-                } else {
-                    throw e
+                when (e.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                        try {
+                            auth.currentUser?.getIdToken(true)?.await()
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                        }
+                        db.collection("players").get(Source.SERVER).await()
+                    }
+                    FirebaseFirestoreException.Code.UNAVAILABLE,
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> {
+                        ensureNetworkEnabled()
+                        db.collection("players").get(Source.SERVER).await()
+                    }
+                    else -> throw e
                 }
-            }
-            // If Firestore returned an empty snapshot from cache, explicitly query the server once
-            if (snap.isEmpty && snap.metadata.isFromCache) {
-                ensureNetworkEnabled()
-                snap = db.collection("players").get(Source.SERVER).await()
             }
             val list = snap.documents
                 .mapNotNull { parsePlayerProfileSafe(it) }
@@ -1343,43 +1361,36 @@ class GameRepository(private val db: FirebaseFirestore) {
         if (targetId.isBlank()) {
             return Result.failure(IllegalStateException("Не найден ID игрока"))
         }
-        val currentCoins = target.coins.coerceIn(0L, MAX_COINS)
-        val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
-        val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
-        val actualDelta = newCoins - currentCoins
-        if (safeDelta > 0L && currentCoins >= MAX_COINS) {
-            return Result.failure(IllegalStateException("Достигнут макс. баланс: 1 000 000 000 🪙"))
-        }
-        if (safeDelta < 0L && currentCoins <= 0L) {
-            return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
-        }
         return try {
+            ensureNetworkEnabled()
             val targetRef = db.collection("players").document(targetId)
+            val serverSnap = withFirestoreRetry { targetRef.get(Source.SERVER).await() }
+            if (!serverSnap.exists()) {
+                return Result.failure(IllegalStateException("Документ игрока ($targetId) не найден в базе."))
+            }
+            val rawServerCoins = parseCoinLong(serverSnap.get("coins")) ?: target.coins
+            val currentCoins = rawServerCoins.coerceIn(0L, MAX_COINS)
+            val safeDelta = delta.coerceIn(-MAX_COINS, MAX_COINS)
+            val newCoins = (currentCoins + safeDelta).coerceIn(0L, MAX_COINS)
+            val actualDelta = newCoins - rawServerCoins
+            if (safeDelta > 0L && rawServerCoins >= MAX_COINS && rawServerCoins <= MAX_COINS) {
+                return Result.failure(IllegalStateException("Достигнут макс. баланс: 1 000 000 000 🪙"))
+            }
+            if (safeDelta < 0L && rawServerCoins <= 0L) {
+                return Result.failure(IllegalStateException("Баланс игрока уже 0 🪙"))
+            }
             val payload = mapOf(
                 "coins" to newCoins,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            // Attempt direct server-confirmed write; refresh ID token once on PERMISSION_DENIED
-            try {
+            withFirestoreRetry {
                 targetRef.update(payload).await()
-            } catch (e: FirebaseFirestoreException) {
-                when (e.code) {
-                    FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
-                        auth.currentUser?.getIdToken(true)?.await()
-                        targetRef.update(payload).await()
-                    }
-                    FirebaseFirestoreException.Code.UNAVAILABLE -> {
-                        ensureNetworkEnabled()
-                        targetRef.update(payload).await()
-                    }
-                    else -> throw e
-                }
             }
             writeAdminAuditLog(
                 adminUid = adminUid,
                 targetUserId = targetId,
                 targetNickname = target.nickname,
-                deltaCoins = actualDelta,
+                deltaCoins = actualDelta.coerceIn(-MAX_COINS, MAX_COINS),
                 reason = reason.ifBlank { "Корректировка баланса" }
             )
             Result.success(newCoins)
@@ -1390,6 +1401,64 @@ class GameRepository(private val db: FirebaseFirestore) {
             val msg = when (e.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                     "Нет прав на изменение баланса (PERMISSION_DENIED). Перезайдите в аккаунт владельца."
+                FirebaseFirestoreException.Code.NOT_FOUND ->
+                    "Документ игрока ($targetId) не найден в базе."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "UNAVAILABLE:${e.localizedMessage ?: "нет связи с Firestore"}"
+                else ->
+                    "Ошибка сервера (${e.code}): ${e.localizedMessage ?: "неизвестная ошибка"}"
+            }
+            Result.failure(IllegalStateException(msg, e))
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$targetId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminSetCoins(
+        target: PlayerProfile,
+        exactCoins: Long,
+        reason: String
+    ): Result<Long> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val targetId = target.docId.ifBlank { target.userId }
+        if (targetId.isBlank()) {
+            return Result.failure(IllegalStateException("Не найден ID игрока"))
+        }
+        val clampedCoins = exactCoins.coerceIn(0L, MAX_COINS)
+        return try {
+            ensureNetworkEnabled()
+            val targetRef = db.collection("players").document(targetId)
+            val serverCoins = try {
+                parseCoinLong(targetRef.get(Source.SERVER).await().get("coins")) ?: target.coins
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                target.coins
+            }
+            val payload = mapOf(
+                "coins" to clampedCoins,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            withFirestoreRetry {
+                targetRef.update(payload).await()
+            }
+            val delta = (clampedCoins - serverCoins).coerceIn(-MAX_COINS, MAX_COINS)
+            writeAdminAuditLog(
+                adminUid = adminUid,
+                targetUserId = targetId,
+                targetNickname = target.nickname,
+                deltaCoins = delta,
+                reason = reason.ifBlank { "Установка баланса: $clampedCoins" }
+            )
+            Result.success(clampedCoins)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseFirestoreException) {
+            handleFirestoreError(e, OperationType.UPDATE, "players/$targetId")
+            val msg = when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "Нет прав на установку баланса (PERMISSION_DENIED). Перезайдите в аккаунт владельца."
                 FirebaseFirestoreException.Code.NOT_FOUND ->
                     "Документ игрока ($targetId) не найден в базе."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->

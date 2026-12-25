@@ -354,6 +354,7 @@ private fun AuthenticatedGameHost(
                     onInspect = { viewModel.inspectPlayer(it) },
                     onCloseInspector = { viewModel.closeInspector() },
                     onAdjustCoins = { target, delta, reason -> viewModel.adminChangeCoins(target, delta, reason) },
+                    onSetExactCoins = { target, exact, reason -> viewModel.adminSetExactCoins(target, exact, reason) },
                     onToggleBan = { viewModel.adminToggleBan(it) },
                     onToggleAdminRole = { target, makeAdmin -> viewModel.adminToggleAdminRole(target, makeAdmin) },
                     onToggleGodMode = { viewModel.toggleGodMode() },

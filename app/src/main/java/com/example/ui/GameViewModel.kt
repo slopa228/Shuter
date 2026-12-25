@@ -1623,18 +1623,27 @@ class GameViewModel(
             player.role == "admin" || player.userId == currentUserId && _isOwner.value
         )
         viewModelScope.launch {
+            val freshProfile = withTimeoutOrNull(8_000L) {
+                repository.adminFetchPlayerProfileServer(player.docId.ifBlank { player.userId })
+            }
             val priv = withTimeoutOrNull(8_000L) { repository.adminFetchPrivateInfo(player.userId) }
             val inv = withTimeoutOrNull(8_000L) { repository.adminFetchPlayerInventory(player.userId) }.orEmpty()
             val isAdm = withTimeoutOrNull(8_000L) { repository.adminIsUserAdmin(player.userId) } == true ||
                 priv?.email == GameRepository.BOOTSTRAP_ADMIN_EMAIL
             val currentInspected = _inspectedPlayer.value
             if (currentInspected?.profile?.userId == player.userId) {
+                val resolvedProfile = freshProfile ?: currentInspected.profile
                 _inspectedPlayer.value = AdminPlayerDetails(
-                    currentInspected.profile,
+                    resolvedProfile,
                     priv,
                     inv,
                     isAdm
                 )
+                if (freshProfile != null) {
+                    _adminPlayers.value = _adminPlayers.value.map {
+                        if (it.userId == freshProfile.userId || it.docId == freshProfile.docId) freshProfile else it
+                    }.sortedByDescending { it.coins }
+                }
             }
         }
     }
@@ -1715,6 +1724,70 @@ class GameViewModel(
                     }
                 } else {
                     val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                    val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
+                    } else {
+                        rawMsg
+                    }
+                    _coinActionStatus.value = CoinActionStatus(false, errMsg)
+                    showMessage(errMsg)
+                }
+            } finally {
+                _coinActionBusy.value = false
+            }
+        }
+    }
+
+    fun adminSetExactCoins(target: PlayerProfile, exactCoins: Long, reason: String) {
+        if (_coinActionBusy.value) return
+        val targetId = target.docId.ifBlank { target.userId }
+        if (targetId.isBlank()) {
+            _coinActionStatus.value = CoinActionStatus(false, "Не найден ID игрока")
+            return
+        }
+        val clamped = exactCoins.coerceIn(0L, GameRepository.MAX_COINS)
+        val isSelf = targetId == currentUserId || target.userId == currentUserId
+
+        _coinActionBusy.value = true
+        _coinActionStatus.value = CoinActionStatus(
+            isSuccess = true,
+            message = "Установка баланса в Firebase: $clamped 🪙...",
+            isPending = true
+        )
+
+        viewModelScope.launch {
+            try {
+                val res = withTimeoutOrNull(15_000L) {
+                    repository.adminSetCoins(target.copy(docId = targetId), clamped, reason)
+                }
+                if (res == null) {
+                    val msg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "Firebase не подтвердил запись (таймаут)")
+                    _coinActionStatus.value = CoinActionStatus(false, msg)
+                    showMessage(msg)
+                } else if (res.isSuccess) {
+                    val syncedCoins = res.getOrDefault(clamped)
+                    _inspectedPlayer.value = _inspectedPlayer.value?.let {
+                        if (it.profile.docId == targetId || it.profile.userId == targetId) {
+                            it.copy(profile = it.profile.copy(coins = syncedCoins))
+                        } else it
+                    }
+                    _adminPlayers.value = _adminPlayers.value.map {
+                        if (it.docId == targetId || it.userId == targetId) it.copy(coins = syncedCoins) else it
+                    }.sortedByDescending { it.coins }
+                    if (isSelf) {
+                        _pendingCoinsOverride.value = null
+                    }
+                    val okMsg = "✓ Баланс установлен в Firebase: $syncedCoins 🪙"
+                    _coinActionStatus.value = CoinActionStatus(true, okMsg)
+                    showMessage("Баланс ${target.nickname}: $syncedCoins 🪙")
+                    viewModelScope.launch {
+                        val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
+                        if (lRes != null && lRes.isSuccess) {
+                            _adminLogs.value = lRes.getOrDefault(emptyList())
+                        }
+                    }
+                } else {
+                    val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось установить баланс"
                     val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
                         NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
                     } else {
