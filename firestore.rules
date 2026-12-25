@@ -33,7 +33,8 @@ service cloud.firestore {
     }
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email == 'ognenuidrakon@gmail.com' &&
+        (request.auth.token.email is string &&
+         request.auth.token.email.lower() == 'ognenuidrakon@gmail.com' &&
          request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
@@ -83,6 +84,18 @@ service cloud.firestore {
         data.bonusHp is int && data.bonusHp >= 0 && data.bonusHp <= 500 &&
         data.quantity is int && data.quantity >= 0 && data.quantity <= 999 &&
         data.equipped is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStoryProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.chapterIndex is int && data.chapterIndex >= 0 && data.chapterIndex <= 10 &&
+        data.checkpointIndex is int && data.checkpointIndex >= 0 && data.checkpointIndex <= 10 &&
+        data.currentCheckpointId is string && data.currentCheckpointId.size() >= 1 && data.currentCheckpointId.size() <= 64 &&
+        data.currentProgress is int && data.currentProgress >= 0 && data.currentProgress <= 10000 &&
+        data.completedIds is list && data.completedIds.size() <= 50 &&
+        data.lastSavedLabel is string && data.lastSavedLabel.size() <= 80 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -217,11 +230,9 @@ service cloud.firestore {
 
       allow update: if isValidId(userId) && isSignedIn() && (
         (isAdmin() &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
           incoming().coins is int && incoming().coins >= 0 && incoming().coins <= 1000000000 &&
-          incoming().role in ['player', 'admin'] &&
-          incoming().banned is bool &&
+          (!('role' in incoming()) || incoming().role in ['player', 'admin']) &&
+          (!('banned' in incoming()) || incoming().banned is bool) &&
           isValidTimestamp(incoming().updatedAt) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'role', 'banned', 'updatedAt'])
         ) ||
@@ -287,6 +298,32 @@ service cloud.firestore {
           incoming().itemDefId == existing().itemDefId &&
           incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'equipped', 'updatedAt']);
         allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
+      }
+
+      // Story mode campaign progress & checkpoints
+      match /story/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && isAdmin();
+        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
+            'currentProgress', 'completedIds', 'lastSavedLabel', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
+            'currentProgress', 'completedIds', 'lastSavedLabel', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().userId == request.auth.uid &&
+          isValidStoryProgress(incoming());
+        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
+          isValidStoryProgress(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
+            'currentProgress', 'completedIds', 'lastSavedLabel', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
       }
     }
 

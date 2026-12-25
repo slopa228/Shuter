@@ -23,6 +23,9 @@ import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
+import com.example.data.model.StoryCatalog
+import com.example.data.model.StoryObjectiveType
+import com.example.data.model.StoryProgress
 import com.example.data.remote.GameRepository
 import com.example.data.remote.NetworkDiagnostics
 import com.example.game.GameCallbacks
@@ -50,6 +53,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
     MENU,
+    STORY,
     CREATOR,
     PLAY,
     MAPS,
@@ -69,7 +73,8 @@ data class AdminPlayerDetails(
 
 data class CoinActionStatus(
     val isSuccess: Boolean,
-    val message: String
+    val message: String,
+    val isPending: Boolean = false
 )
 
 data class OwnerPowersState(
@@ -138,6 +143,8 @@ class GameViewModel(
     private val _pendingCoinsOverride = MutableStateFlow<Long?>(null)
     private val _pendingEquippedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _pendingQtyDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val _pendingStoryOverride = MutableStateFlow<StoryProgress?>(null)
+    private var adminPlayersObserverJob: Job? = null
 
     private val _inspectedPlayer = MutableStateFlow<AdminPlayerDetails?>(null)
     val inspectedPlayer: StateFlow<AdminPlayerDetails?> = _inspectedPlayer.asStateFlow()
@@ -274,6 +281,22 @@ class GameViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
 
+    val storyProgressState: StateFlow<StoryProgress> = if (offlineStore != null) {
+        offlineStore.storyProgress
+    } else {
+        combine(
+            repository.observeStoryProgress(currentUserId)
+                .catch { emit(null) },
+            _pendingStoryOverride
+        ) { remote, pending ->
+            pending ?: remote ?: StoryProgress(userId = currentUserId)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            StoryProgress(userId = currentUserId)
+        )
+    }
+
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var isInForeground = true
     private val remoteHeartbeatMap = ConcurrentHashMap<String, Pair<String, Long>>()
@@ -363,6 +386,7 @@ class GameViewModel(
         GameCallbacks(
             onEnemyKilled = { coins, xp, _, _ ->
                 extrasStore.recordKill(1)
+                recordStoryObjective(StoryObjectiveType.KILLS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(coins, xp, killsDelta = 1)
                     updateExplorationProgress()
@@ -376,6 +400,7 @@ class GameViewModel(
             },
             onBossKilled = { bossName, coins, xp, x, y ->
                 extrasStore.recordBossKill()
+                recordStoryObjective(StoryObjectiveType.BOSS_KILLS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(coins, xp, bossKillsDelta = 1)
                     showMessage("БОСС ПОВЕРЖЕН! +$coins монет")
@@ -395,6 +420,7 @@ class GameViewModel(
             },
             onChestOpened = { loot ->
                 extrasStore.recordChest()
+                recordStoryObjective(StoryObjectiveType.CHESTS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(loot.coins, loot.xp, chestsDelta = 1)
                     if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
@@ -606,7 +632,11 @@ class GameViewModel(
         }
         _currentScreen.value = screen
         if (screen == AppScreen.ADMIN) {
+            startAdminPlayersObserver()
             refreshAdminData()
+        } else {
+            adminPlayersObserverJob?.cancel()
+            adminPlayersObserverJob = null
         }
         if (screen == AppScreen.PVP) {
             startPvpLobbyObserver()
@@ -1373,8 +1403,139 @@ class GameViewModel(
         }
     }
 
+    // --- STORY MODE CHECKPOINTS ---
+    private fun persistStory(updated: StoryProgress, feedback: String? = null) {
+        if (offlineStore != null) {
+            offlineStore.saveStoryProgress(updated)
+            if (feedback != null) showMessage(feedback)
+            return
+        }
+        _pendingStoryOverride.value = updated
+        if (feedback != null) showMessage(feedback)
+        viewModelScope.launch {
+            val res = withTimeoutOrNull(8_000L) {
+                repository.saveStoryProgress(updated)
+            }
+            if (res != null && res.isSuccess) {
+                if (_pendingStoryOverride.value == updated) {
+                    _pendingStoryOverride.value = null
+                }
+            } else if (res != null && res.isFailure && feedback != null) {
+                showMessage("Сохранено локально (проверь связь с Firebase)")
+            }
+        }
+    }
+
+    private fun recordStoryObjective(type: StoryObjectiveType, delta: Int) {
+        val current = storyProgressState.value
+        val cp = StoryCatalog.activeCheckpoint(current) ?: return
+        if (cp.objectiveType != type) return
+        if (current.currentProgress >= cp.goalCount) return
+        val nextCount = (current.currentProgress + delta).coerceAtMost(cp.goalCount)
+        val label = if (nextCount >= cp.goalCount) "Цель выполнена: ${cp.title}" else cp.title
+        val updated = current.copy(
+            userId = currentUserId,
+            currentProgress = nextCount,
+            lastSavedLabel = label
+        )
+        persistStory(
+            updated,
+            feedback = if (nextCount >= cp.goalCount) "Сюжет: цель «${cp.title}» выполнена! Забери награду." else null
+        )
+    }
+
+    fun saveStoryCheckpointManual() {
+        val current = storyProgressState.value
+        val cp = StoryCatalog.activeCheckpoint(current) ?: return
+        val updated = current.copy(
+            userId = currentUserId,
+            lastSavedLabel = "Глава ${current.chapterIndex + 1} • ${cp.title}"
+        )
+        persistStory(updated, feedback = "Точка сохранения записана ✓")
+    }
+
+    fun claimStoryCheckpointAndAdvance() {
+        val current = storyProgressState.value
+        val cp = StoryCatalog.activeCheckpoint(current) ?: return
+        val ready = cp.objectiveType == StoryObjectiveType.DIALOGUE || current.currentProgress >= cp.goalCount
+        if (!ready) {
+            showMessage("Сначала выполните цель задания!")
+            return
+        }
+        // Grant story reward coins & XP
+        if (offlineStore != null) {
+            offlineStore.grantGameplayReward(cp.rewardCoins, cp.rewardXp)
+        } else {
+            profileState.value?.let { p ->
+                viewModelScope.launch {
+                    repository.grantGameplayReward(p, cp.rewardCoins, cp.rewardXp)
+                }
+            }
+        }
+        val (nextCh, nextCpIdx) = StoryCatalog.nextPosition(current.chapterIndex, current.checkpointIndex)
+        val nextCpDef = StoryCatalog.chapters.getOrNull(nextCh)?.checkpoints?.getOrNull(nextCpIdx)
+        val updated = StoryProgress(
+            userId = currentUserId,
+            chapterIndex = nextCh,
+            checkpointIndex = nextCpIdx,
+            currentCheckpointId = nextCpDef?.id ?: "completed",
+            currentProgress = 0,
+            completedIds = (current.completedIds + cp.id).distinct(),
+            lastSavedLabel = if (nextCpDef != null) {
+                "Глава ${nextCh + 1} • ${nextCpDef.title}"
+            } else {
+                "Кампания завершена!"
+            }
+        )
+        persistStory(updated, feedback = "Точка сохранена! +${cp.rewardCoins}🪙 +${cp.rewardXp} XP")
+    }
+
+    fun playStoryChapter(mapId: String) {
+        switchMap(mapId)
+        navigateTo(AppScreen.PLAY)
+    }
+
+    fun resetStoryProgress() {
+        val fresh = StoryProgress(
+            userId = currentUserId,
+            chapterIndex = 0,
+            checkpointIndex = 0,
+            currentCheckpointId = "ch1_cp1",
+            currentProgress = 0,
+            completedIds = emptyList(),
+            lastSavedLabel = "Глава 1 • Пробуждение у костра"
+        )
+        persistStory(fresh, feedback = "Сюжет сброшен к первой точке сохранения")
+    }
+
     // --- ADMIN ACTIONS ---
     private var adminRefreshJob: Job? = null
+
+    private fun startAdminPlayersObserver() {
+        if (isOffline) return
+        if (!_isAdmin.value && !repository.isOwnerAccount()) return
+        adminPlayersObserverJob?.cancel()
+        adminPlayersObserverJob = viewModelScope.launch {
+            repository.observeAllPlayers()
+                .catch { /* refreshAdminData handles explicit error banner */ }
+                .collect { livePlayers ->
+                    if (livePlayers.isNotEmpty()) {
+                        _adminPlayers.value = livePlayers
+                        _adminError.value = null
+                        _adminLoading.value = false
+                        val open = _inspectedPlayer.value
+                        if (open != null) {
+                            val match = livePlayers.firstOrNull {
+                                it.docId == open.profile.docId || it.userId == open.profile.userId
+                            }
+                            if (match != null) {
+                                _inspectedPlayer.value = open.copy(profile = match)
+                            }
+                        }
+                    }
+                }
+        }
+    }
 
     fun refreshAdminData() {
         if (isOffline) {
@@ -1489,14 +1650,15 @@ class GameViewModel(
     }
 
     fun adminChangeCoins(target: PlayerProfile, delta: Long, reason: String) {
-        val targetId = target.userId.ifBlank { target.docId }
+        if (_coinActionBusy.value) return
+        val targetId = target.docId.ifBlank { target.userId }
         if (targetId.isBlank()) {
             _coinActionStatus.value = CoinActionStatus(false, "Не найден ID игрока")
             return
         }
         val baseCoins = (
-            _inspectedPlayer.value?.takeIf { it.profile.userId == targetId || it.profile.docId == targetId }?.profile?.coins
-                ?: _adminPlayers.value.firstOrNull { it.userId == targetId || it.docId == targetId }?.coins
+            _inspectedPlayer.value?.takeIf { it.profile.docId == targetId || it.profile.userId == targetId }?.profile?.coins
+                ?: _adminPlayers.value.firstOrNull { it.docId == targetId || it.userId == targetId }?.coins
                 ?: target.coins
             ).coerceIn(0L, GameRepository.MAX_COINS)
         val safeDelta = delta.coerceIn(-GameRepository.MAX_COINS, GameRepository.MAX_COINS)
@@ -1512,67 +1674,61 @@ class GameViewModel(
         val newCoins = (baseCoins + safeDelta).coerceIn(0L, GameRepository.MAX_COINS)
         val actualDelta = newCoins - baseCoins
         val sign = if (actualDelta >= 0L) "+" else ""
-        val isSelf = targetId == currentUserId
+        val isSelf = targetId == currentUserId || target.userId == currentUserId
 
-        // Apply immediately in UI & profile so coins show up without waiting for server ACK
-        _inspectedPlayer.value = _inspectedPlayer.value?.let {
-            if (it.profile.userId == targetId || it.profile.docId == targetId) {
-                it.copy(profile = it.profile.copy(coins = newCoins))
-            } else it
-        }
-        _adminPlayers.value = _adminPlayers.value.map {
-            if (it.userId == targetId || it.docId == targetId) it.copy(coins = newCoins) else it
-        }.sortedByDescending { it.coins }
-        if (isSelf) {
-            _pendingCoinsOverride.value = newCoins
-        }
-        _coinActionBusy.value = false
-        _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Баланс: $newCoins 🪙")
-        showMessage("Баланс ${target.nickname}: $newCoins 🪙")
+        // Show honest pending status while Firestore confirms the write on the server
+        _coinActionBusy.value = true
+        _coinActionStatus.value = CoinActionStatus(
+            isSuccess = true,
+            message = "Отправка в Firebase: $sign$actualDelta 🪙...",
+            isPending = true
+        )
 
-        val writeTarget = target.copy(coins = baseCoins)
+        val writeTarget = target.copy(docId = targetId, coins = baseCoins)
         viewModelScope.launch {
-            val res = withTimeoutOrNull(15_000L) {
-                repository.adminAdjustCoins(writeTarget, safeDelta, reason)
-            }
-            if (res == null) {
-                // Keep applied value; Firestore offline queue delivers when connection responds
-                _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Сохранено (ждёт связи)")
-            } else if (res.isSuccess) {
-                val syncedCoins = res.getOrDefault(newCoins)
-                if (isSelf && _pendingCoinsOverride.value == newCoins) {
-                    _pendingCoinsOverride.value = null
+            try {
+                val res = withTimeoutOrNull(15_000L) {
+                    repository.adminAdjustCoins(writeTarget, safeDelta, reason)
                 }
-                _inspectedPlayer.value = _inspectedPlayer.value?.let {
-                    if ((it.profile.userId == targetId || it.profile.docId == targetId) && it.profile.coins == newCoins) {
-                        it.copy(profile = it.profile.copy(coins = syncedCoins))
-                    } else it
-                }
-                // Refresh logs quietly in background without blocking or clearing current balance
-                val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
-                if (lRes != null && lRes.isSuccess) {
-                    _adminLogs.value = lRes.getOrDefault(emptyList())
-                }
-            } else {
-                val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
-                if (rawMsg.startsWith("UNAVAILABLE:")) {
-                    _coinActionStatus.value = CoinActionStatus(true, "✓ $sign$actualDelta 🪙 • Сохранено (ждёт связи)")
-                } else {
-                    // Roll back only if no newer coin tap replaced this value
-                    if (isSelf && _pendingCoinsOverride.value == newCoins) {
-                        _pendingCoinsOverride.value = null
-                    }
+                if (res == null) {
+                    val msg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "Firebase не подтвердил запись (таймаут)")
+                    _coinActionStatus.value = CoinActionStatus(false, msg)
+                    showMessage(msg)
+                } else if (res.isSuccess) {
+                    val syncedCoins = res.getOrDefault(newCoins)
                     _inspectedPlayer.value = _inspectedPlayer.value?.let {
-                        if ((it.profile.userId == targetId || it.profile.docId == targetId) && it.profile.coins == newCoins) {
-                            it.copy(profile = it.profile.copy(coins = baseCoins))
+                        if (it.profile.docId == targetId || it.profile.userId == targetId) {
+                            it.copy(profile = it.profile.copy(coins = syncedCoins))
                         } else it
                     }
                     _adminPlayers.value = _adminPlayers.value.map {
-                        if ((it.userId == targetId || it.docId == targetId) && it.coins == newCoins) it.copy(coins = baseCoins) else it
+                        if (it.docId == targetId || it.userId == targetId) it.copy(coins = syncedCoins) else it
                     }.sortedByDescending { it.coins }
-                    _coinActionStatus.value = CoinActionStatus(false, rawMsg)
-                    showMessage(rawMsg)
+                    if (isSelf) {
+                        _pendingCoinsOverride.value = null
+                    }
+                    val okMsg = "✓ $sign$actualDelta 🪙 • Подтверждено Firebase: $syncedCoins 🪙"
+                    _coinActionStatus.value = CoinActionStatus(true, okMsg)
+                    showMessage("Баланс ${target.nickname}: $syncedCoins 🪙")
+                    // Refresh audit logs quietly in background
+                    viewModelScope.launch {
+                        val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
+                        if (lRes != null && lRes.isSuccess) {
+                            _adminLogs.value = lRes.getOrDefault(emptyList())
+                        }
+                    }
+                } else {
+                    val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
+                    val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
+                    } else {
+                        rawMsg
+                    }
+                    _coinActionStatus.value = CoinActionStatus(false, errMsg)
+                    showMessage(errMsg)
                 }
+            } finally {
+                _coinActionBusy.value = false
             }
         }
     }

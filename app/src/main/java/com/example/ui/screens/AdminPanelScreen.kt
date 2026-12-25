@@ -624,7 +624,11 @@ fun AdminPanelScreen(
                         }
                     }
                     if (coinActionStatus != null) {
-                        val accent = if (coinActionStatus.isSuccess) EmeraldHp else DangerCrimson
+                        val accent = when {
+                            coinActionStatus.isPending -> ElectricCyan
+                            coinActionStatus.isSuccess -> EmeraldHp
+                            else -> DangerCrimson
+                        }
                         Surface(
                             color = accent.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(8.dp),

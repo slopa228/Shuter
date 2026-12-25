@@ -47,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.PlayerProfile
+import com.example.data.model.StoryCatalog
 import com.example.data.remote.GameRepository
 import com.example.data.remote.authStateFlow
 import com.example.ui.AppScreen
@@ -56,11 +57,13 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CharacterCreatorScreen
 import com.example.ui.screens.GameScreen
 import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.LoadingScreen
 import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.MapsScreen
 import com.example.ui.screens.PvpScreen
 import com.example.ui.screens.QuestsAndSocialScreen
 import com.example.ui.screens.ShopScreen
+import com.example.ui.screens.StoryScreen
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.PixelStrikeTheme
 import com.example.ui.theme.SlateRaised
@@ -188,6 +191,7 @@ private fun AuthenticatedGameHost(
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val coinActionBusy by viewModel.coinActionBusy.collectAsStateWithLifecycle()
     val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
+    val storyProgress by viewModel.storyProgressState.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
     val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
@@ -212,35 +216,42 @@ private fun AuthenticatedGameHost(
             .background(VoidBg)
     ) {
         if (isInitializing) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(VoidBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = AmberGold)
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text("Загрузка мира PixelStrike...", style = MaterialTheme.typography.titleMedium, color = AmberGold)
-                }
-            }
+            LoadingScreen()
         } else {
             when (screen) {
-                AppScreen.MENU -> MainMenuScreen(
-                    profile = profile,
-                    extras = extras,
-                    selectedMapId = selectedMapId,
-                    onlineCount = roomPlayers.size + if (isOffline) 0 else 1,
-                    giftCount = incomingGifts.size,
-                    isAdmin = isAdmin,
-                    isOffline = isOffline,
-                    onPlay = { viewModel.navigateTo(AppScreen.PLAY) },
-                    onNavigate = { viewModel.navigateTo(it) },
-                    onExitOffline = onExitOffline,
-                    onSignOut = {
-                        viewModel.leaveCurrentPresence()
-                        Firebase.auth.signOut()
+                AppScreen.MENU -> {
+                    val storySub = if (StoryCatalog.isCampaignComplete(storyProgress)) {
+                        "Кампания пройдена ✓"
+                    } else {
+                        val cp = StoryCatalog.activeCheckpoint(storyProgress)
+                        "Глава ${storyProgress.chapterIndex + 1} • ${cp?.title ?: "Старт"}"
                     }
+                    MainMenuScreen(
+                        profile = profile,
+                        extras = extras,
+                        selectedMapId = selectedMapId,
+                        onlineCount = roomPlayers.size + if (isOffline) 0 else 1,
+                        giftCount = incomingGifts.size,
+                        storySubtitle = storySub,
+                        isAdmin = isAdmin,
+                        isOffline = isOffline,
+                        onPlay = { viewModel.navigateTo(AppScreen.PLAY) },
+                        onNavigate = { viewModel.navigateTo(it) },
+                        onExitOffline = onExitOffline,
+                        onSignOut = {
+                            viewModel.leaveCurrentPresence()
+                            Firebase.auth.signOut()
+                        }
+                    )
+                }
+                AppScreen.STORY -> StoryScreen(
+                    progress = storyProgress,
+                    isOffline = isOffline,
+                    onBack = { viewModel.navigateBackFromHub() },
+                    onSaveCheckpoint = { viewModel.saveStoryCheckpointManual() },
+                    onClaimCheckpoint = { viewModel.claimStoryCheckpointAndAdvance() },
+                    onPlayChapterMap = { mapId -> viewModel.playStoryChapter(mapId) },
+                    onResetStory = { viewModel.resetStoryProgress() }
                 )
                 AppScreen.CREATOR -> CharacterCreatorScreen(
                     profile = profile,

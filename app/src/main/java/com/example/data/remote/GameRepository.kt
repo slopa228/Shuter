@@ -11,6 +11,7 @@ import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
+import com.example.data.model.StoryProgress
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
@@ -224,6 +225,70 @@ class GameRepository(private val db: FirebaseFirestore) {
                     throw error
                 }
         )
+    }
+
+    fun observeStoryProgress(userId: String): Flow<StoryProgress?> = flow {
+        val path = "players/$userId/story/progress"
+        emitAll(
+            db.collection("players").document(userId)
+                .collection("story").document("progress")
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(StoryProgress::class.java, ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveStoryProgress(progress: StoryProgress): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val docRef = db.collection("players").document(uid).collection("story").document("progress")
+        return try {
+            val snap = docRef.get().await()
+            val cleanIds = progress.completedIds.distinct().take(50)
+            val safeChapter = progress.chapterIndex.coerceIn(0, 10)
+            val safeCheckpoint = progress.checkpointIndex.coerceIn(0, 10)
+            val safeCpId = progress.currentCheckpointId.take(64).ifBlank { "ch1_cp1" }
+            val safeCount = progress.currentProgress.coerceIn(0, 10000)
+            val safeLabel = progress.lastSavedLabel.take(80)
+            if (!snap.exists()) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "chapterIndex" to safeChapter,
+                        "checkpointIndex" to safeCheckpoint,
+                        "currentCheckpointId" to safeCpId,
+                        "currentProgress" to safeCount,
+                        "completedIds" to cleanIds,
+                        "lastSavedLabel" to safeLabel,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "chapterIndex" to safeChapter,
+                        "checkpointIndex" to safeCheckpoint,
+                        "currentCheckpointId" to safeCpId,
+                        "currentProgress" to safeCount,
+                        "completedIds" to cleanIds,
+                        "lastSavedLabel" to safeLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "players/$uid/story/progress")
+            Result.failure(e)
+        }
     }
 
     suspend fun saveAppearance(
@@ -869,6 +934,22 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    fun observeAllPlayers(): Flow<List<PlayerProfile>> = flow {
+        emitAll(
+            db.collection("players")
+                .snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { parsePlayerProfileSafe(it) }
+                        .sortedByDescending { it.coins }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "players", null)
+                    throw error
+                }
+        )
+    }
+
     suspend fun adminFetchAllPlayers(): Result<List<PlayerProfile>> {
         return try {
             var snap = try {
@@ -957,7 +1038,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         reason: String
     ): Result<Long> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val targetId = target.userId.ifBlank { target.docId }
+        val targetId = target.docId.ifBlank { target.userId }
         if (targetId.isBlank()) {
             return Result.failure(IllegalStateException("Не найден ID игрока"))
         }
@@ -973,14 +1054,26 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
         return try {
             val targetRef = db.collection("players").document(targetId)
-            ensureNetworkEnabled()
-            // Single direct write (no blocking pre-read) so coins arrive immediately
-            targetRef.update(
-                mapOf(
-                    "coins" to newCoins,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mapOf(
+                "coins" to newCoins,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            // Attempt direct server-confirmed write; refresh ID token once on PERMISSION_DENIED
+            try {
+                targetRef.update(payload).await()
+            } catch (e: FirebaseFirestoreException) {
+                when (e.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                        auth.currentUser?.getIdToken(true)?.await()
+                        targetRef.update(payload).await()
+                    }
+                    FirebaseFirestoreException.Code.UNAVAILABLE -> {
+                        ensureNetworkEnabled()
+                        targetRef.update(payload).await()
+                    }
+                    else -> throw e
+                }
+            }
             // Fire audit log without blocking the coin grant response
             val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
             val safeLogDelta = actualDelta.coerceIn(-MAX_COINS, MAX_COINS)
@@ -1004,6 +1097,8 @@ class GameRepository(private val db: FirebaseFirestore) {
             val msg = when (e.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                     "Нет прав на изменение баланса (PERMISSION_DENIED). Перезайдите в аккаунт владельца."
+                FirebaseFirestoreException.Code.NOT_FOUND ->
+                    "Документ игрока ($targetId) не найден в базе."
                 FirebaseFirestoreException.Code.UNAVAILABLE ->
                     "UNAVAILABLE:${e.localizedMessage ?: "нет связи с Firestore"}"
                 else ->
@@ -1017,8 +1112,9 @@ class GameRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun adminSetBanned(target: PlayerProfile, banned: Boolean): Result<Unit> {
+        val targetId = target.docId.ifBlank { target.userId }
         return try {
-            db.collection("players").document(target.userId).update(
+            db.collection("players").document(targetId).update(
                 mapOf(
                     "banned" to banned,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1028,7 +1124,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "players/${target.userId}")
+            handleFirestoreError(e, OperationType.UPDATE, "players/$targetId")
             Result.failure(e)
         }
     }
@@ -1045,10 +1141,11 @@ class GameRepository(private val db: FirebaseFirestore) {
 
     suspend fun adminSetAdminRole(target: PlayerProfile, makeAdmin: Boolean): Result<Unit> {
         val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
+        val targetId = target.docId.ifBlank { target.userId }
         return try {
             val batch = db.batch()
-            val adminRef = db.collection("admins").document(target.userId)
-            val playerRef = db.collection("players").document(target.userId)
+            val adminRef = db.collection("admins").document(targetId)
+            val playerRef = db.collection("players").document(targetId)
             if (makeAdmin) {
                 batch.set(
                     adminRef,
@@ -1072,7 +1169,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "admins/${target.userId}")
+            handleFirestoreError(e, OperationType.WRITE, "admins/$targetId")
             Result.failure(e)
         }
     }

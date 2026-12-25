@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import com.example.data.model.InventoryItem
 import com.example.data.model.PlayerProfile
+import com.example.data.model.StoryProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +23,45 @@ class OfflineGameStore(context: Context) {
 
     private val _inventory = MutableStateFlow(loadInventory())
     val inventory: StateFlow<List<InventoryItem>> = _inventory.asStateFlow()
+
+    private val _storyProgress = MutableStateFlow(loadStoryProgress())
+    val storyProgress: StateFlow<StoryProgress> = _storyProgress.asStateFlow()
+
+    fun saveStoryProgress(progress: StoryProgress) {
+        val ids = JSONArray()
+        progress.completedIds.distinct().take(50).forEach { ids.put(it) }
+        val json = JSONObject()
+            .put("chapterIndex", progress.chapterIndex)
+            .put("checkpointIndex", progress.checkpointIndex)
+            .put("currentCheckpointId", progress.currentCheckpointId)
+            .put("currentProgress", progress.currentProgress)
+            .put("completedIds", ids)
+            .put("lastSavedLabel", progress.lastSavedLabel)
+        prefs.edit().putString(KEY_STORY_PROGRESS, json.toString()).apply()
+        _storyProgress.value = progress.copy(userId = OFFLINE_USER_ID)
+    }
+
+    private fun loadStoryProgress(): StoryProgress {
+        val raw = prefs.getString(KEY_STORY_PROGRESS, null) ?: return StoryProgress(userId = OFFLINE_USER_ID)
+        return try {
+            val o = JSONObject(raw)
+            val arr = o.optJSONArray("completedIds") ?: JSONArray()
+            val done = buildList {
+                for (i in 0 until arr.length()) add(arr.optString(i))
+            }.filter { it.isNotBlank() }
+            StoryProgress(
+                userId = OFFLINE_USER_ID,
+                chapterIndex = o.optInt("chapterIndex", 0),
+                checkpointIndex = o.optInt("checkpointIndex", 0),
+                currentCheckpointId = o.optString("currentCheckpointId", "ch1_cp1"),
+                currentProgress = o.optInt("currentProgress", 0),
+                completedIds = done,
+                lastSavedLabel = o.optString("lastSavedLabel", "")
+            )
+        } catch (_: Exception) {
+            StoryProgress(userId = OFFLINE_USER_ID)
+        }
+    }
 
     fun hasSavedProfile(): Boolean = prefs.getBoolean(KEY_INITIALIZED, false)
 
@@ -322,5 +362,6 @@ class OfflineGameStore(context: Context) {
         private const val PREFS_NAME = "pixelstrike_offline_save"
         private const val KEY_INITIALIZED = "initialized"
         private const val KEY_INVENTORY = "inventory_json"
+        private const val KEY_STORY_PROGRESS = "story_progress_json"
     }
 }
