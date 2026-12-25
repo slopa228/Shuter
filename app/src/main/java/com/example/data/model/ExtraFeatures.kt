@@ -271,79 +271,109 @@ object ExtraCatalog {
     fun droneById(id: String): DroneDef? = drones.firstOrNull { it.id == id }
     fun cosmeticById(id: String): CosmeticDef? = cosmetics.firstOrNull { it.id == id }
 
-    fun teleportersForMap(mapId: String): List<TeleporterPair> = when (mapId) {
-        "ruins" -> listOf(
-            TeleporterPair("r_tp1", 340f, 1820f, 2440f, 1820f, 0xFF22C55EL),
-            TeleporterPair("r_tp2", 520f, 520f, 1980f, 580f, 0xFF38BDF8L)
-        )
-        "cyber_city" -> listOf(
-            TeleporterPair("c_tp1", 340f, 1160f, 2460f, 1160f, 0xFF00E5FFL),
-            TeleporterPair("c_tp2", 340f, 2440f, 1920f, 1920f, 0xFFA855F7L)
-        )
-        "lava_core" -> listOf(
-            TeleporterPair("l_tp1", 360f, 2420f, 360f, 440f, 0xFFF97316L),
-            TeleporterPair("l_tp2", 2440f, 2420f, 2440f, 440f, 0xFFFDE047L)
-        )
-        "frozen_citadel" -> listOf(
-            TeleporterPair("i_tp1", 380f, 2360f, 2380f, 2360f, 0xFF7DD3FCL),
-            TeleporterPair("i_tp2", 900f, 420f, 2120f, 420f, 0xFF38BDF8L)
-        )
-        "void_station" -> listOf(
-            TeleporterPair("v_tp1", 360f, 420f, 2420f, 420f, 0xFFD946EFL),
-            TeleporterPair("v_tp2", 1400f, 2440f, 1400f, 360f, 0xFF00E5FFL)
-        )
-        "shadow_abyss" -> listOf(
-            TeleporterPair("s_tp1", 360f, 2460f, 2440f, 420f, 0xFFFF1744L),
-            TeleporterPair("s_tp2", 2440f, 2460f, 360f, 420f, 0xFFA855F7L)
-        )
-        "survival_arena" -> listOf(
-            TeleporterPair("sv_tp1", 260f, 260f, 1740f, 1740f, 0xFF00E5FFL),
-            TeleporterPair("sv_tp2", 1740f, 260f, 260f, 1740f, 0xFFFFB800L)
-        )
-        else -> emptyList()
+    fun teleportersForMap(mapId: String): List<TeleporterPair> {
+        val s = MapExpander.scaleFactorFor(mapId)
+        val base = when (mapId) {
+            "ruins" -> listOf(
+                TeleporterPair("r_tp1", 340f, 1820f, 2440f, 1820f, 0xFF22C55EL),
+                TeleporterPair("r_tp2", 520f, 520f, 1980f, 580f, 0xFF38BDF8L),
+                TeleporterPair("r_tp3", 1400f, 2500f, 1400f, 340f, 0xFFFFB800L)
+            )
+            "cyber_city" -> listOf(
+                TeleporterPair("c_tp1", 340f, 1160f, 2460f, 1160f, 0xFF00E5FFL),
+                TeleporterPair("c_tp2", 340f, 2440f, 1920f, 1920f, 0xFFA855F7L),
+                TeleporterPair("c_tp3", 1400f, 340f, 2460f, 2460f, 0xFF22C55EL)
+            )
+            "lava_core" -> listOf(
+                TeleporterPair("l_tp1", 360f, 2420f, 360f, 440f, 0xFFF97316L),
+                TeleporterPair("l_tp2", 2440f, 2420f, 2440f, 440f, 0xFFFDE047L),
+                TeleporterPair("l_tp3", 360f, 1400f, 2440f, 1400f, 0xFFEF4444L)
+            )
+            "frozen_citadel" -> listOf(
+                TeleporterPair("i_tp1", 380f, 2360f, 2380f, 2360f, 0xFF7DD3FCL),
+                TeleporterPair("i_tp2", 900f, 420f, 2120f, 420f, 0xFF38BDF8L),
+                TeleporterPair("i_tp3", 380f, 1400f, 2380f, 1400f, 0xFFA855F7L)
+            )
+            "void_station" -> listOf(
+                TeleporterPair("v_tp1", 360f, 420f, 2420f, 420f, 0xFFD946EFL),
+                TeleporterPair("v_tp2", 1400f, 2440f, 1400f, 360f, 0xFF00E5FFL),
+                TeleporterPair("v_tp3", 360f, 2440f, 2420f, 2440f, 0xFF22C55EL)
+            )
+            "shadow_abyss" -> listOf(
+                TeleporterPair("s_tp1", 360f, 2460f, 2440f, 420f, 0xFFFF1744L),
+                TeleporterPair("s_tp2", 2440f, 2460f, 360f, 420f, 0xFFA855F7L),
+                TeleporterPair("s_tp3", 1400f, 2460f, 1400f, 340f, 0xFF00E5FFL)
+            )
+            "survival_arena" -> listOf(
+                TeleporterPair("sv_tp1", 260f, 260f, 1740f, 1740f, 0xFF00E5FFL),
+                TeleporterPair("sv_tp2", 1740f, 260f, 260f, 1740f, 0xFFFFB800L),
+                TeleporterPair("sv_tp3", 240f, 1000f, 1760f, 1000f, 0xFF22C55EL)
+            )
+            else -> emptyList()
+        }
+        return base.map { it.copy(ax = it.ax * s, ay = it.ay * s, bx = it.bx * s, by = it.by * s) }
     }
 
-    fun trapsForMap(mapId: String): List<TrapPad> = when (mapId) {
-        "ruins" -> listOf(
-            TrapPad(1220f, 1080f, 96f, 96f, 3.4f, 0f, 14),
-            TrapPad(1480f, 1620f, 96f, 96f, 3.4f, 1.7f, 14),
-            TrapPad(1980f, 1340f, 96f, 96f, 3.0f, 0.8f, 16)
-        )
-        "cyber_city" -> listOf(
-            TrapPad(1180f, 1360f, 88f, 88f, 2.8f, 0f, 18),
-            TrapPad(1540f, 1360f, 88f, 88f, 2.8f, 1.4f, 18),
-            TrapPad(1980f, 2000f, 92f, 92f, 3.0f, 0.7f, 20)
-        )
-        "lava_core" -> listOf(
-            TrapPad(1350f, 1180f, 100f, 100f, 2.6f, 0f, 22),
-            TrapPad(1350f, 1520f, 100f, 100f, 2.6f, 1.3f, 22),
-            TrapPad(600f, 1340f, 92f, 92f, 3.0f, 0.5f, 22)
-        )
-        "frozen_citadel" -> listOf(
-            TrapPad(1200f, 1200f, 96f, 96f, 2.8f, 0.3f, 24),
-            TrapPad(1500f, 1500f, 96f, 96f, 2.8f, 1.7f, 24)
-        )
-        "void_station" -> listOf(
-            TrapPad(1140f, 1350f, 96f, 96f, 2.5f, 0f, 28),
-            TrapPad(1560f, 1350f, 96f, 96f, 2.5f, 1.25f, 28),
-            TrapPad(1350f, 1140f, 96f, 96f, 2.5f, 0.6f, 28)
-        )
-        "shadow_abyss" -> listOf(
-            TrapPad(1200f, 1200f, 100f, 100f, 2.4f, 0f, 34),
-            TrapPad(1500f, 1200f, 100f, 100f, 2.4f, 1.2f, 34),
-            TrapPad(1200f, 1500f, 100f, 100f, 2.4f, 0.6f, 34),
-            TrapPad(1500f, 1500f, 100f, 100f, 2.4f, 1.8f, 34)
-        )
-        "survival_arena" -> listOf(
-            TrapPad(600f, 600f, 88f, 88f, 3.0f, 0f, 20),
-            TrapPad(1312f, 600f, 88f, 88f, 3.0f, 1.5f, 20),
-            TrapPad(600f, 1312f, 88f, 88f, 3.0f, 1.0f, 20),
-            TrapPad(1312f, 1312f, 88f, 88f, 3.0f, 2.0f, 20)
-        )
-        else -> emptyList()
+    fun trapsForMap(mapId: String): List<TrapPad> {
+        val s = MapExpander.scaleFactorFor(mapId)
+        val base = when (mapId) {
+            "ruins" -> listOf(
+                TrapPad(1220f, 1080f, 96f, 96f, 3.4f, 0f, 14),
+                TrapPad(1480f, 1620f, 96f, 96f, 3.4f, 1.7f, 14),
+                TrapPad(1980f, 1340f, 96f, 96f, 3.0f, 0.8f, 16),
+                TrapPad(740f, 1180f, 96f, 96f, 3.2f, 0.4f, 15),
+                TrapPad(1640f, 680f, 96f, 96f, 3.1f, 1.9f, 16)
+            )
+            "cyber_city" -> listOf(
+                TrapPad(1180f, 1360f, 88f, 88f, 2.8f, 0f, 18),
+                TrapPad(1540f, 1360f, 88f, 88f, 2.8f, 1.4f, 18),
+                TrapPad(1980f, 2000f, 92f, 92f, 3.0f, 0.7f, 20),
+                TrapPad(760f, 760f, 92f, 92f, 2.9f, 1.1f, 18),
+                TrapPad(2140f, 760f, 92f, 92f, 2.9f, 2.1f, 20)
+            )
+            "lava_core" -> listOf(
+                TrapPad(1350f, 1180f, 100f, 100f, 2.6f, 0f, 22),
+                TrapPad(1350f, 1520f, 100f, 100f, 2.6f, 1.3f, 22),
+                TrapPad(600f, 1340f, 92f, 92f, 3.0f, 0.5f, 22),
+                TrapPad(2160f, 1340f, 92f, 92f, 2.8f, 1.6f, 24),
+                TrapPad(1350f, 660f, 96f, 96f, 2.7f, 0.9f, 22)
+            )
+            "frozen_citadel" -> listOf(
+                TrapPad(1200f, 1200f, 96f, 96f, 2.8f, 0.3f, 24),
+                TrapPad(1500f, 1500f, 96f, 96f, 2.8f, 1.7f, 24),
+                TrapPad(760f, 1980f, 96f, 96f, 3.0f, 0.8f, 24),
+                TrapPad(2060f, 1160f, 96f, 96f, 2.9f, 1.2f, 26)
+            )
+            "void_station" -> listOf(
+                TrapPad(1140f, 1350f, 96f, 96f, 2.5f, 0f, 28),
+                TrapPad(1560f, 1350f, 96f, 96f, 2.5f, 1.25f, 28),
+                TrapPad(1350f, 1140f, 96f, 96f, 2.5f, 0.6f, 28),
+                TrapPad(720f, 1350f, 96f, 96f, 2.7f, 1.9f, 28),
+                TrapPad(2060f, 1350f, 96f, 96f, 2.7f, 0.4f, 28)
+            )
+            "shadow_abyss" -> listOf(
+                TrapPad(1200f, 1200f, 100f, 100f, 2.4f, 0f, 34),
+                TrapPad(1500f, 1200f, 100f, 100f, 2.4f, 1.2f, 34),
+                TrapPad(1200f, 1500f, 100f, 100f, 2.4f, 0.6f, 34),
+                TrapPad(1500f, 1500f, 100f, 100f, 2.4f, 1.8f, 34),
+                TrapPad(700f, 700f, 100f, 100f, 2.8f, 0.9f, 34),
+                TrapPad(2000f, 2000f, 100f, 100f, 2.8f, 1.5f, 34)
+            )
+            "survival_arena" -> listOf(
+                TrapPad(600f, 600f, 88f, 88f, 3.0f, 0f, 20),
+                TrapPad(1312f, 600f, 88f, 88f, 3.0f, 1.5f, 20),
+                TrapPad(600f, 1312f, 88f, 88f, 3.0f, 1.0f, 20),
+                TrapPad(1312f, 1312f, 88f, 88f, 3.0f, 2.0f, 20),
+                TrapPad(956f, 360f, 88f, 88f, 3.2f, 0.6f, 20),
+                TrapPad(956f, 1552f, 88f, 88f, 3.2f, 1.8f, 20)
+            )
+            else -> emptyList()
+        }
+        return base.map { it.copy(x = it.x * s, y = it.y * s) }
     }
 
     fun breakablesForMap(mapId: String): List<BreakableWall> {
+        val s = MapExpander.scaleFactorFor(mapId)
         val (hp, coins) = when (mapId) {
             "ruins" -> 70 to 45
             "cyber_city" -> 90 to 70
@@ -353,12 +383,16 @@ object ExtraCatalog {
             "shadow_abyss" -> 230 to 260
             else -> 95 to 85
         }
-        return if (mapId == "survival_arena") {
+        val base = if (mapId == "survival_arena") {
             listOf(
                 BreakableWall("${mapId}_b1", 460f, 960f, 68f, 68f, hp, coins),
                 BreakableWall("${mapId}_b2", 1472f, 960f, 68f, 68f, hp, coins),
                 BreakableWall("${mapId}_b3", 960f, 460f, 68f, 68f, hp, coins),
-                BreakableWall("${mapId}_b4", 960f, 1472f, 68f, 68f, hp, coins)
+                BreakableWall("${mapId}_b4", 960f, 1472f, 68f, 68f, hp, coins),
+                BreakableWall("${mapId}_b5", 420f, 420f, 68f, 68f, hp, coins * 2),
+                BreakableWall("${mapId}_b6", 1500f, 420f, 68f, 68f, hp, coins * 2),
+                BreakableWall("${mapId}_b7", 420f, 1500f, 68f, 68f, hp, coins * 2),
+                BreakableWall("${mapId}_b8", 1500f, 1500f, 68f, 68f, hp, coins * 2)
             )
         } else {
             listOf(
@@ -367,9 +401,16 @@ object ExtraCatalog {
                 BreakableWall("${mapId}_b3", 1360f, 860f, 76f, 76f, hp, coins),
                 BreakableWall("${mapId}_b4", 1360f, 1860f, 76f, 76f, hp, coins),
                 BreakableWall("${mapId}_b5", 460f, 1460f, 76f, 76f, hp, coins * 2),
-                BreakableWall("${mapId}_b6", 2260f, 1460f, 76f, 76f, hp, coins * 2)
+                BreakableWall("${mapId}_b6", 2260f, 1460f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b7", 620f, 620f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b8", 2160f, 620f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b9", 620f, 2160f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b10", 2160f, 2160f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b11", 1360f, 440f, 76f, 76f, hp, coins * 2),
+                BreakableWall("${mapId}_b12", 1360f, 2320f, 76f, 76f, hp, coins * 2)
             )
         }
+        return base.map { it.copy(x = it.x * s, y = it.y * s) }
     }
 
     fun buildSurvivalArenaMap(): GameMapDef {

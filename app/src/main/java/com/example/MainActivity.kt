@@ -47,7 +47,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.PlayerProfile
-import com.example.data.model.StoryCatalog
 import com.example.data.remote.GameRepository
 import com.example.data.remote.authStateFlow
 import com.example.ui.AppScreen
@@ -63,7 +62,6 @@ import com.example.ui.screens.MapsScreen
 import com.example.ui.screens.PvpScreen
 import com.example.ui.screens.QuestsAndSocialScreen
 import com.example.ui.screens.ShopScreen
-import com.example.ui.screens.StoryScreen
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.PixelStrikeTheme
 import com.example.ui.theme.SlateRaised
@@ -186,12 +184,13 @@ private fun AuthenticatedGameHost(
     val mapResetSecondsLeft by viewModel.mapResetSecondsLeft.collectAsStateWithLifecycle()
     val adminPlayers by viewModel.adminPlayers.collectAsStateWithLifecycle()
     val adminLogs by viewModel.adminLogs.collectAsStateWithLifecycle()
+    val adminLogsLoading by viewModel.adminLogsLoading.collectAsStateWithLifecycle()
+    val adminLogsError by viewModel.adminLogsError.collectAsStateWithLifecycle()
     val adminLoading by viewModel.adminLoading.collectAsStateWithLifecycle()
     val adminError by viewModel.adminError.collectAsStateWithLifecycle()
     val inspected by viewModel.inspectedPlayer.collectAsStateWithLifecycle()
     val coinActionBusy by viewModel.coinActionBusy.collectAsStateWithLifecycle()
     val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
-    val storyProgress by viewModel.storyProgressState.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
     val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
@@ -219,39 +218,21 @@ private fun AuthenticatedGameHost(
             LoadingScreen()
         } else {
             when (screen) {
-                AppScreen.MENU -> {
-                    val storySub = if (StoryCatalog.isCampaignComplete(storyProgress)) {
-                        "Кампания пройдена ✓"
-                    } else {
-                        val cp = StoryCatalog.activeCheckpoint(storyProgress)
-                        "Глава ${storyProgress.chapterIndex + 1} • ${cp?.title ?: "Старт"}"
-                    }
-                    MainMenuScreen(
-                        profile = profile,
-                        extras = extras,
-                        selectedMapId = selectedMapId,
-                        onlineCount = roomPlayers.size + if (isOffline) 0 else 1,
-                        giftCount = incomingGifts.size,
-                        storySubtitle = storySub,
-                        isAdmin = isAdmin,
-                        isOffline = isOffline,
-                        onPlay = { viewModel.navigateTo(AppScreen.PLAY) },
-                        onNavigate = { viewModel.navigateTo(it) },
-                        onExitOffline = onExitOffline,
-                        onSignOut = {
-                            viewModel.leaveCurrentPresence()
-                            Firebase.auth.signOut()
-                        }
-                    )
-                }
-                AppScreen.STORY -> StoryScreen(
-                    progress = storyProgress,
+                AppScreen.MENU -> MainMenuScreen(
+                    profile = profile,
+                    extras = extras,
+                    selectedMapId = selectedMapId,
+                    onlineCount = if (isOffline) 0 else (roomPlayers.count { it.userId != currentUserId } + 1),
+                    giftCount = incomingGifts.size,
+                    isAdmin = isAdmin,
                     isOffline = isOffline,
-                    onBack = { viewModel.navigateBackFromHub() },
-                    onSaveCheckpoint = { viewModel.saveStoryCheckpointManual() },
-                    onClaimCheckpoint = { viewModel.claimStoryCheckpointAndAdvance() },
-                    onPlayChapterMap = { mapId -> viewModel.playStoryChapter(mapId) },
-                    onResetStory = { viewModel.resetStoryProgress() }
+                    onPlay = { viewModel.navigateTo(AppScreen.PLAY) },
+                    onNavigate = { viewModel.navigateTo(it) },
+                    onExitOffline = onExitOffline,
+                    onSignOut = {
+                        viewModel.leaveCurrentPresence()
+                        Firebase.auth.signOut()
+                    }
                 )
                 AppScreen.CREATOR -> CharacterCreatorScreen(
                     profile = profile,
@@ -355,6 +336,8 @@ private fun AuthenticatedGameHost(
                     currentUserId = currentUserId,
                     players = adminPlayers,
                     logs = adminLogs,
+                    logsLoading = adminLogsLoading,
+                    logsError = adminLogsError,
                     isLoading = adminLoading,
                     errorMessage = adminError,
                     inspected = inspected,
@@ -362,6 +345,7 @@ private fun AuthenticatedGameHost(
                     coinActionStatus = coinActionStatus,
                     onBack = { viewModel.navigateBackFromHub() },
                     onRefresh = { viewModel.refreshAdminData() },
+                    onRefreshLogs = { viewModel.refreshAdminLogs() },
                     onInspect = { viewModel.inspectPlayer(it) },
                     onCloseInspector = { viewModel.closeInspector() },
                     onAdjustCoins = { target, delta, reason -> viewModel.adminChangeCoins(target, delta, reason) },

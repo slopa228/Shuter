@@ -124,8 +124,7 @@ data class GameMapDef(
     val playerSpawnX: Float,
     val playerSpawnY: Float,
     val bossSpawnX: Float,
-    val bossSpawnY: Float,
-    val isStoryMap: Boolean = false
+    val bossSpawnY: Float
 )
 
 object GameCatalog {
@@ -312,26 +311,16 @@ object GameCatalog {
     fun upgradeCost(currentTier: Int): Int = 80 + currentTier * 95
 
     val maps = listOf(
-        buildRuinsMap(),
-        buildCyberCityMap(),
-        buildLavaCoreMap(),
-        ExtraMaps.buildFrozenCitadelMap(),
-        ExtraMaps.buildVoidStationMap(),
-        ExtraMaps.buildShadowAbyssMap(),
-        ExtraCatalog.buildSurvivalArenaMap()
+        MapExpander.expand(buildRuinsMap()),
+        MapExpander.expand(buildCyberCityMap()),
+        MapExpander.expand(buildLavaCoreMap()),
+        MapExpander.expand(ExtraMaps.buildFrozenCitadelMap()),
+        MapExpander.expand(ExtraMaps.buildVoidStationMap()),
+        MapExpander.expand(ExtraMaps.buildShadowAbyssMap()),
+        MapExpander.expand(ExtraCatalog.buildSurvivalArenaMap())
     )
 
-    val storyMaps = listOf(
-        StoryMaps.buildStoryOutpostMap(),
-        StoryMaps.buildStoryMetroMap(),
-        StoryMaps.buildStoryReactorMap(),
-        StoryMaps.buildStoryCitadelMap()
-    )
-
-    val allMaps: List<GameMapDef> get() = maps + storyMaps
-
-    fun mapById(id: String): GameMapDef =
-        allMaps.firstOrNull { it.id == id } ?: maps.first()
+    fun mapById(id: String): GameMapDef = maps.firstOrNull { it.id == id } ?: maps.first()
 
     // --- 1. ДРЕВНИЕ РУИНЫ (2800x2800) ---
     private fun buildRuinsMap(): GameMapDef {

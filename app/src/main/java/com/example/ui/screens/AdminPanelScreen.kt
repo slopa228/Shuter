@@ -86,6 +86,8 @@ fun AdminPanelScreen(
     currentUserId: String,
     players: List<PlayerProfile>,
     logs: List<AdminAuditLog>,
+    logsLoading: Boolean = false,
+    logsError: String? = null,
     isLoading: Boolean,
     errorMessage: String? = null,
     inspected: AdminPlayerDetails?,
@@ -93,6 +95,7 @@ fun AdminPanelScreen(
     coinActionStatus: CoinActionStatus? = null,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshLogs: () -> Unit = onRefresh,
     onInspect: (PlayerProfile) -> Unit,
     onCloseInspector: () -> Unit,
     onAdjustCoins: (PlayerProfile, Long, String) -> Unit,
@@ -261,7 +264,14 @@ fun AdminPanelScreen(
 
         TabRow(selectedTabIndex = activeTab, containerColor = SlateSurface, contentColor = EpicViolet) {
             Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Игроки") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Журнал") })
+            Tab(
+                selected = activeTab == 1,
+                onClick = {
+                    activeTab = 1
+                    onRefreshLogs()
+                },
+                text = { Text(if (logs.isNotEmpty()) "Журнал (${logs.size})" else "Журнал") }
+            )
             if (isOwner) {
                 Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Владелец", color = AmberGold) })
             }
@@ -376,27 +386,129 @@ fun AdminPanelScreen(
                 }
             }
         } else if (activeTab == 1) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(logs, key = { it.docId.ifBlank { "${it.targetUserId}_${it.deltaCoins}_${it.reason}" } }) { log ->
+            val timeFormatter = remember {
+                java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+            }
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (!logsError.isNullOrBlank()) {
                     Surface(
-                        color = SlateSurface,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                        color = DangerCrimson.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .border(1.dp, DangerCrimson.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                            .testTag("admin_logs_error_banner")
                     ) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(log.targetNickname, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                                Text(log.reason, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(logsError, style = MaterialTheme.typography.bodyMedium, color = DangerCrimson)
+                            OutlinedButton(
+                                onClick = onRefreshLogs,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text("ПОВТОРИТЬ ЗАГРУЗКУ", color = ElectricCyan)
                             }
-                            Text(
-                                text = (if (log.deltaCoins >= 0) "+" else "") + "${log.deltaCoins} 🪙",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (log.deltaCoins >= 0) EmeraldHp else DangerCrimson
-                            )
                         }
+                    }
+                }
+                if (logsLoading && logs.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = EpicViolet)
+                    }
+                } else if (logs.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "Журнал пока пуст. Здесь появятся выдачи монет, баны, смены ролей и выдача оружия.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Button(
+                            onClick = onRefreshLogs,
+                            colors = ButtonDefaults.buttonColors(containerColor = EpicViolet, contentColor = Color.White),
+                            modifier = Modifier.height(48.dp).testTag("admin_logs_refresh_button")
+                        ) {
+                            Text("ОБНОВИТЬ ЖУРНАЛ", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = logs.mapIndexed { idx, log -> idx to log },
+                            key = { (idx, log) ->
+                                log.docId.ifBlank { "log_${idx}_${log.targetUserId}_${log.deltaCoins}_${log.reason.hashCode()}" }
+                            }
+                        ) { (_, log) ->
+                            val dateLabel = log.createdAt?.toDate()?.let { timeFormatter.format(it) } ?: "только что"
+                            val (badgeText, badgeColor) = when {
+                                log.deltaCoins > 0L -> "+${formatCoins(log.deltaCoins)} 🪙" to EmeraldHp
+                                log.deltaCoins < 0L -> "${formatCoins(log.deltaCoins)} 🪙" to DangerCrimson
+                                log.reason.contains("Блокировка", ignoreCase = true) -> "БАН" to DangerCrimson
+                                log.reason.contains("Разблокировка", ignoreCase = true) -> "РАЗБАН" to EmeraldHp
+                                log.reason.contains("права", ignoreCase = true) -> "РОЛЬ" to EpicViolet
+                                log.reason.contains("оружие", ignoreCase = true) -> "ОРУЖИЕ" to AmberGold
+                                else -> "ДЕЙСТВИЕ" to ElectricCyan
+                            }
+                            Surface(
+                                color = SlateSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, SlateBorder, RoundedCornerShape(8.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = log.targetNickname.ifBlank { "Игрок" },
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = log.reason.ifBlank { "Операция администратора" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextSecondary
+                                        )
+                                        Text(
+                                            text = "$dateLabel • Админ: ${log.adminUid.take(8).ifBlank { "—" }}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = ElectricCyan.copy(alpha = 0.8f),
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Surface(
+                                        color = badgeColor.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.border(1.dp, badgeColor.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = badgeColor,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        item { Spacer(modifier = Modifier.height(20.dp)) }
                     }
                 }
             }

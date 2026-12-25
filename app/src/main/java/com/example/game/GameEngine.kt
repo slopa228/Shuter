@@ -221,6 +221,44 @@ class GameEngine(private val callbacks: GameCallbacks) {
     var waveBannerTimer = 0f
     var allyOnlineCount = 0
 
+    // --- NEW GAMEPLAY MECHANICS STATE ---
+    // 1. Tactical Dodge / Dash Roll (available to ALL classes!)
+    var dodgeCooldown = 0f
+    val dodgeMaxCooldown = 3.5f
+    var dodgeTimer = 0f
+    private var dodgeDirX = 0f
+    private var dodgeDirY = 0f
+
+    // 2. Frag Grenade throwable
+    var grenadeCooldown = 0f
+    val grenadeMaxCooldown = 8.0f
+    val grenades = mutableListOf<ActiveGrenade>()
+    val shockwaves = mutableListOf<ShockwaveRing>()
+
+    // 3. Kill Combo Multiplier (x1..x5)
+    var comboCount = 0
+    var comboTimer = 0f
+    val comboMaxTime = 4.5f
+    val comboTier: Int get() = comboCount.coerceIn(0, 5)
+    val comboCoinMult: Float get() = 1f + comboTier * 0.2f
+
+    // 4. Live Ground Pickups & Buffs
+    val pickups = mutableListOf<GroundPickup>()
+    var turboTimer = 0f
+    var magnetTimer = 0f
+
+    // 5. Explosive Red Barrels (chain-reaction explosions!)
+    val barrels = mutableListOf<ExplosiveBarrel>()
+
+    // 6. Dynamic Arena Mini-Events
+    var activeEvent: ArenaEventKind = ArenaEventKind.NONE
+    var eventTimer = 0f
+    var eventBannerText = ""
+    var eventBannerTimer = 0f
+    private var nextEventCooldown = 28f
+
+    private var nextDynamicId = 1
+
     // World entities
     val enemies = mutableListOf<GameEnemy>()
     val bullets = mutableListOf<Bullet>()
@@ -273,6 +311,24 @@ class GameEngine(private val callbacks: GameCallbacks) {
         survivalWave = 1
         waveBannerTimer = if (newMap.id == "survival_arena") 2.6f else 0f
 
+        // Reset new mechanics cleanly for the map
+        dodgeCooldown = 0f
+        dodgeTimer = 0f
+        grenadeCooldown = 0f
+        grenades.clear()
+        shockwaves.clear()
+        pickups.clear()
+        turboTimer = 0f
+        magnetTimer = 0f
+        comboCount = 0
+        comboTimer = 0f
+        activeEvent = ArenaEventKind.NONE
+        eventTimer = 0f
+        eventBannerText = ""
+        eventBannerTimer = 0f
+        nextEventCooldown = 26f
+        spawnExplosiveBarrels(if (newMap.id == "survival_arena") 12 else 18)
+
         teleporters = ExtraCatalog.teleportersForMap(newMap.id)
         traps = ExtraCatalog.trapsForMap(newMap.id)
         breakables.clear()
@@ -295,10 +351,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
             chests.add(RoomChest(docId = sp.id, mapId = newMap.id, x = sp.x.toDouble(), y = sp.y.toDouble(), tier = sp.tier, opened = false))
         }
         if (isSurvivalMode()) {
-            spawnWaveEnemies(6)
+            spawnWaveEnemies(8)
             floatingTexts.add(FloatingText(playerX, playerY - 48f, "ВОЛНА 1!", 0xFFFFB800L, 1.8f))
         } else {
-            spawnWaveEnemies(12 + newMap.difficulty * 3)
+            spawnWaveEnemies(18 + newMap.difficulty * 3)
             if (goldenRoll) {
                 floatingTexts.add(FloatingText(playerX, playerY - 52f, "РЕДКИЙ ЗОЛОТОЙ БОСС (×5)!", 0xFFFFB800L, 2.2f))
             }
@@ -389,6 +445,65 @@ class GameEngine(private val callbacks: GameCallbacks) {
         return true
     }
 
+    fun triggerDodge(joyX: Float, joyY: Float): Boolean {
+        if (!alive || dodgeCooldown > 0f || dodgeTimer > 0f) return false
+        val mag = hypot(joyX, joyY)
+        if (mag > 0.15f) {
+            dodgeDirX = joyX / mag
+            dodgeDirY = joyY / mag
+        } else {
+            dodgeDirX = cos(aimAngle)
+            dodgeDirY = sin(aimAngle)
+        }
+        dodgeTimer = 0.24f
+        dodgeCooldown = dodgeMaxCooldown
+        spawnBurst(playerX, playerY, 0xFF00E5FFL, 14)
+        floatingTexts.add(FloatingText(playerX, playerY - 34f, "ПЕРЕКАТ!", 0xFF00E5FFL, 0.7f))
+        return true
+    }
+
+    fun triggerGrenade(profile: PlayerProfile): Boolean {
+        if (!alive || grenadeCooldown > 0f) return false
+        grenadeCooldown = grenadeMaxCooldown
+        var tx = playerX + cos(aimAngle) * 240f
+        var ty = playerY + sin(aimAngle) * 240f
+        var bestD = 340f
+        enemies.forEach { e ->
+            val d = hypot(e.x - playerX, e.y - playerY)
+            if (d in 60f..bestD) {
+                bestD = d
+                tx = e.x
+                ty = e.y
+            }
+        }
+        if (boss.alive) {
+            val bd = hypot(boss.x - playerX, boss.y - playerY)
+            if (bd in 80f..bestD) {
+                tx = boss.x
+                ty = boss.y
+            }
+        }
+        val safeTarget = resolveCircleWalls(
+            tx.coerceIn(60f, mapDef.worldSize - 60f),
+            ty.coerceIn(60f, mapDef.worldSize - 60f),
+            12f
+        )
+        val dmg = ((165 + mapDef.difficulty * 35) * profile.damageMultiplier).toInt()
+        grenades.add(
+            ActiveGrenade(
+                id = nextDynamicId++,
+                startX = playerX,
+                startY = playerY,
+                targetX = safeTarget.first,
+                targetY = safeTarget.second,
+                blastRadius = 175f,
+                damage = dmg
+            )
+        )
+        floatingTexts.add(FloatingText(playerX, playerY - 38f, "ГРАНАТА!", 0xFFF97316L, 0.8f))
+        return true
+    }
+
     fun addOrRefreshWorldPing(id: String, x: Float, y: Float, text: String, color: Long) {
         if (worldPings.any { it.id == id }) return
         worldPings.add(WorldPing(id, x, y, text, color, 11f))
@@ -398,8 +513,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
     fun applyRemoteChests(remote: List<RoomChest>) {
         val matching = remote.filter { it.mapId == mapDef.id }
         if (matching.isEmpty()) return
+        val localAirdrops = chests.filter { it.docId.startsWith("airdrop_") && !it.opened }
         chests.clear()
         chests.addAll(matching)
+        chests.addAll(localAirdrops)
     }
 
     fun applyRemoteBoss(remote: RoomBoss?) {
@@ -594,7 +711,8 @@ class GameEngine(private val callbacks: GameCallbacks) {
             EnemyKind.RUSHER -> 20 + mapDef.difficulty * 6
         }
         val droneMult = 1f + (ExtraCatalog.droneById(equippedDroneId)?.coinBonusPct ?: 0) / 100f
-        return (base * mapDef.coinMultiplier * droneMult).toInt().coerceIn(10, 1200)
+        val eventMult = if (activeEvent == ArenaEventKind.HORDE) 1.5f else 1f
+        return (base * mapDef.coinMultiplier * droneMult * comboCoinMult * eventMult).toInt().coerceIn(10, 1800)
     }
 
     private fun bossCoinReward(): Int {
@@ -673,11 +791,22 @@ class GameEngine(private val callbacks: GameCallbacks) {
         if (teleportCooldown > 0f) teleportCooldown = max(0f, teleportCooldown - dt)
         if (trapHitCooldown > 0f) trapHitCooldown = max(0f, trapHitCooldown - dt)
         if (waveBannerTimer > 0f) waveBannerTimer = max(0f, waveBannerTimer - dt)
+        if (dodgeCooldown > 0f) dodgeCooldown = max(0f, dodgeCooldown - dt)
+        if (grenadeCooldown > 0f) grenadeCooldown = max(0f, grenadeCooldown - dt)
+        if (turboTimer > 0f) turboTimer = max(0f, turboTimer - dt)
+        if (magnetTimer > 0f) magnetTimer = max(0f, magnetTimer - dt)
+        if (eventBannerTimer > 0f) eventBannerTimer = max(0f, eventBannerTimer - dt)
+        if (comboTimer > 0f) {
+            comboTimer = max(0f, comboTimer - dt)
+            if (comboTimer <= 0f) comboCount = 0
+        }
 
         // Keep runtime lists strictly bounded for stable 60 FPS on phones
         if (floatingTexts.size > 24) floatingTexts.subList(0, floatingTexts.size - 24).clear()
         if (particles.size > 90) particles.subList(0, particles.size - 90).clear()
         if (bullets.size > 90) bullets.subList(0, bullets.size - 90).clear()
+        if (pickups.size > 24) pickups.subList(0, pickups.size - 24).clear()
+        if (shockwaves.size > 10) shockwaves.subList(0, shockwaves.size - 10).clear()
 
         worldPings.forEach { it.life -= dt }
         worldPings.removeAll { it.life <= 0f }
@@ -731,8 +860,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
             aimAngle = atan2(aimJoyY, aimJoyX)
         }
 
-        // Dash movement or standard joystick movement
-        if (dashTimer > 0f) {
+        // Dash movement (Phantom ult or universal tactical dodge roll) or standard joystick movement
+        if (dodgeTimer > 0f) {
+            dodgeTimer -= dt
+            moveWithCollision(dodgeDirX * 680f * dt, dodgeDirY * 680f * dt, 18f)
+            if (frameTick % 2L == 0L) {
+                particles.add(Particle(playerX, playerY, (Random.nextFloat() - 0.5f) * 30f, (Random.nextFloat() - 0.5f) * 30f, 0xFF00E5FFL, 8f, 0.22f, 0.22f))
+            }
+            isMoving = true
+            markExplored(playerX, playerY)
+        } else if (dashTimer > 0f) {
             dashTimer -= dt
             moveWithCollision(dashDirX * 780f * dt, dashDirY * 780f * dt, 18f)
             particles.add(Particle(playerX, playerY, (Random.nextFloat() - 0.5f) * 40f, (Random.nextFloat() - 0.5f) * 40f, HeroClass.PHANTOM.color, 9f, 0.24f, 0.24f))
@@ -742,7 +879,8 @@ class GameEngine(private val callbacks: GameCallbacks) {
             val mag = hypot(joyX, joyY)
             isMoving = mag > 0.08f
             if (isMoving) {
-                val speed = profile.moveSpeed * (if (ownerSuperSpeed) 2.2f else 1f)
+                val turboMult = if (turboTimer > 0f) 1.35f else 1f
+                val speed = profile.moveSpeed * turboMult * (if (ownerSuperSpeed) 2.2f else 1f)
                 val nx = joyX / max(1f, mag)
                 val ny = joyY / max(1f, mag)
                 if (ownerNoclip) {
@@ -751,7 +889,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                 } else {
                     moveWithCollision(nx * speed * dt, ny * speed * dt, 18f)
                 }
-                walkCycle += dt * (if (ownerSuperSpeed) 18f else 11f)
+                walkCycle += dt * (if (ownerSuperSpeed) 18f else if (turboTimer > 0f) 15f else 11f)
                 if (!isFiring && !hasManualAim) {
                     aimAngle = atan2(ny, nx)
                 }
@@ -909,8 +1047,11 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     )
                 }
                 if (rageTimer <= 0f && !ownerRapidFire) ammoInMag--
+                val overchargeMult = if (activeEvent == ArenaEventKind.OVERCHARGE) 0.68f else 1f
+                val turboFireMult = if (turboTimer > 0f) 0.78f else 1f
                 fireCooldown = if (ownerRapidFire) (weapon.fireCooldownSec * 0.35f).coerceAtLeast(0.06f)
-                else if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f else weapon.fireCooldownSec
+                else if (rageTimer > 0f) weapon.fireCooldownSec * 0.5f * overchargeMult
+                else weapon.fireCooldownSec * overchargeMult * turboFireMult
                 muzzleFlash = if (weapon.oneShot) 0.14f else 0.09f
                 screenShake = max(screenShake, if (weapon.oneShot) 7.5f else if (weapon.pellets > 1) 4.5f else 2.2f)
                 if (ammoInMag == 0 && rageTimer <= 0f && !ownerRapidFire) reloadTimer = weapon.reloadSec
@@ -929,6 +1070,13 @@ class GameEngine(private val callbacks: GameCallbacks) {
 
         // Update bullets & collisions
         updateBullets(dt, profile)
+
+        // Update new combat mechanics
+        updateGrenades(dt)
+        updateShockwaves(dt)
+        updateBarrels(dt)
+        updatePickups(dt)
+        updateArenaEvents(dt)
 
         // Survival wave progression vs normal map enemy respawn
         if (isSurvivalMode()) {
@@ -949,9 +1097,9 @@ class GameEngine(private val callbacks: GameCallbacks) {
             }
         } else {
             enemyRespawnTimer -= dt
-            if (enemyRespawnTimer <= 0f && enemies.size < 11 + mapDef.difficulty * 3) {
-                spawnWaveEnemies(3)
-                enemyRespawnTimer = 6.0f
+            if (enemyRespawnTimer <= 0f && enemies.size < 17 + mapDef.difficulty * 3) {
+                spawnWaveEnemies(4)
+                enemyRespawnTimer = 5.5f
             }
         }
 
@@ -1084,12 +1232,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
         toRemove.forEach { e ->
             enemies.remove(e)
             sessionKills++
+            comboCount = (comboCount + 1).coerceAtMost(5)
+            comboTimer = comboMaxTime
             val isSkeleton = e.kind == EnemyKind.GUNNER
             spawnBurst(e.x, e.y, if (isSkeleton) 0xFFE5E7EBL else 0xFF991B1BL, 14)
             spawnDecal(e.x, e.y, isSkeleton)
             val coinGain = enemyCoinReward(e.kind)
-            floatingTexts.add(FloatingText(e.x, e.y - 16f, "+${coinGain}🪙", 0xFFFFB800L))
-            callbacks.onEnemyKilled(coinGain, 25 + mapDef.difficulty * 10, e.x, e.y)
+            val comboTag = if (comboTier >= 2) " ×$comboTier" else ""
+            floatingTexts.add(FloatingText(e.x, e.y - 16f, "+${coinGain}🪙$comboTag", if (comboTier >= 3) 0xFFFF6D00L else 0xFFFFB800L))
+            maybeSpawnPickup(e.x, e.y)
+            callbacks.onEnemyKilled(coinGain, 25 + mapDef.difficulty * 10 + comboTier * 4, e.x, e.y)
         }
     }
 
@@ -1228,9 +1380,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
             if (b.fromPlayer) {
                 for (e in enemies) {
                     if (e.id !in b.hitIds && hypot(nx - e.x, ny - e.y) < e.radius + b.radius) {
-                        val dealt = if (b.oneShot) e.hp.coerceAtLeast(1) else b.damage
+                        val isCrit = !b.oneShot && rollCrit()
+                        val dealt = if (b.oneShot) e.hp.coerceAtLeast(1) else if (isCrit) b.damage * 2 else b.damage
                         e.hp = (e.hp - dealt).coerceAtLeast(0)
-                        e.hitFlash = 0.12f
+                        e.hitFlash = if (isCrit) 0.20f else 0.12f
                         e.aggroed = true
                         if (b.frostSlow) e.slowTimer = 2.5f
                         b.hitIds.add(e.id)
@@ -1238,13 +1391,38 @@ class GameEngine(private val callbacks: GameCallbacks) {
                             FloatingText(
                                 e.x,
                                 e.y - e.radius,
-                                if (b.oneShot) "ВАНШОТ!" else "-$dealt",
-                                if (b.oneShot) 0xFFFF1744L else if (b.frostSlow) 0xFF80DEEAL else 0xFFFFFFFFL
+                                when {
+                                    b.oneShot -> "ВАНШОТ!"
+                                    isCrit -> "КРИТ -$dealt!"
+                                    else -> "-$dealt"
+                                },
+                                when {
+                                    b.oneShot -> 0xFFFF1744L
+                                    isCrit -> 0xFFFFD54FL
+                                    b.frostSlow -> 0xFF80DEEAL
+                                    else -> 0xFFFFFFFFL
+                                }
                             )
                         )
-                        spawnBurst(nx, ny, b.color, if (b.oneShot) 12 else 5)
+                        if (isCrit) screenShake = max(screenShake, 4.2f)
+                        spawnBurst(nx, ny, if (isCrit) 0xFFFFD54FL else b.color, if (b.oneShot || isCrit) 12 else 5)
                         if (!b.piercing) {
                             remove = true
+                            break
+                        }
+                    }
+                }
+                // Explosive red fuel barrels!
+                if (!remove) {
+                    for (barrel in barrels) {
+                        if (!barrel.exploded && hypot(nx - barrel.x, ny - barrel.y) < 18f + b.radius) {
+                            barrel.hp = (barrel.hp - if (b.oneShot) barrel.maxHp else b.damage).coerceAtLeast(0)
+                            barrel.hitFlash = 0.12f
+                            spawnBurst(nx, ny, 0xFFFACC15L, 7)
+                            if (barrel.hp <= 0) {
+                                explodeBarrel(barrel)
+                            }
+                            if (!b.piercing) remove = true
                             break
                         }
                     }
@@ -1259,6 +1437,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
                                 bw.broken = true
                                 spawnBurst(bw.x + bw.w / 2f, bw.y + bw.h / 2f, 0xFFD97706L, 20)
                                 floatingTexts.add(FloatingText(bw.x + bw.w / 2f, bw.y, "+${bw.rewardCoins}🪙 СЕКРЕТ!", 0xFFFFB800L, 1.3f))
+                                maybeSpawnPickup(bw.x + bw.w / 2f, bw.y + bw.h / 2f, guaranteed = true)
                                 callbacks.onBreakableCoins(bw.rewardCoins, 25)
                             }
                             if (!b.piercing) remove = true
@@ -1267,9 +1446,10 @@ class GameEngine(private val callbacks: GameCallbacks) {
                     }
                 }
                 if (!remove && boss.alive && -999 !in b.hitIds && hypot(nx - boss.x, ny - boss.y) < 40f + b.radius) {
-                    val dealt = if (b.oneShot) boss.hp.coerceAtLeast(1) else b.damage
+                    val isCrit = !b.oneShot && rollCrit()
+                    val dealt = if (b.oneShot) boss.hp.coerceAtLeast(1) else if (isCrit) b.damage * 2 else b.damage
                     boss.hp = (boss.hp - dealt).coerceAtLeast(0)
-                    boss.hitFlash = 0.1f
+                    boss.hitFlash = if (isCrit) 0.16f else 0.1f
                     boss.dirtySync = true
                     if (b.frostSlow) boss.slowTimer = 2.0f
                     b.hitIds.add(-999)
@@ -1277,11 +1457,16 @@ class GameEngine(private val callbacks: GameCallbacks) {
                         FloatingText(
                             boss.x,
                             boss.y - 44f,
-                            if (b.oneShot) "ВАНШОТ!" else "-$dealt",
-                            if (b.oneShot) 0xFFFF1744L else 0xFFFFB800L
+                            when {
+                                b.oneShot -> "ВАНШОТ!"
+                                isCrit -> "КРИТ -$dealt!"
+                                else -> "-$dealt"
+                            },
+                            if (b.oneShot) 0xFFFF1744L else 0xFFFFD54FL
                         )
                     )
-                    spawnBurst(nx, ny, if (b.oneShot) 0xFFFF1744L else 0xFFFFB800L, if (b.oneShot) 18 else 6)
+                    if (isCrit) screenShake = max(screenShake, 4.8f)
+                    spawnBurst(nx, ny, if (b.oneShot) 0xFFFF1744L else if (isCrit) 0xFFFFD54FL else 0xFFFFB800L, if (b.oneShot || isCrit) 16 else 6)
                     if (boss.hp <= 0) {
                         handleBossDefeated()
                     }
@@ -1311,7 +1496,7 @@ class GameEngine(private val callbacks: GameCallbacks) {
     }
 
     private fun applyDamageToPlayer(rawDamage: Int, profile: PlayerProfile) {
-        if (!alive || godMode || dashTimer > 0f) return
+        if (!alive || godMode || dashTimer > 0f || dodgeTimer > 0f) return
         val dmgMult = if (domeTimer > 0f) 0.3f else 1f
         val reduction = (profile.defenseRating / (profile.defenseRating + 60f)).coerceIn(0f, 0.72f)
         val reduced = (rawDamage * dmgMult * (1f - reduction)).toInt().coerceAtLeast(1)
@@ -1481,6 +1666,244 @@ class GameEngine(private val callbacks: GameCallbacks) {
         return mapDef.walls.any { w: WallRect ->
             if (w.kind == 3) false // Bullets fly over lava rivers!
             else px + r > w.x && px - r < w.x + w.w && py + r > w.y && py - r < w.y + w.h
+        }
+    }
+
+    // --- NEW COMBAT MECHANICS HELPERS ---
+    private fun rollCrit(): Boolean {
+        val baseChance = 0.14f + comboTier * 0.04f
+        val effective = if (activeEvent == ArenaEventKind.OVERCHARGE) baseChance * 2f else baseChance
+        return Random.nextFloat() < effective.coerceAtMost(0.65f)
+    }
+
+    private fun spawnExplosiveBarrels(count: Int) {
+        barrels.clear()
+        repeat(count) {
+            for (attempt in 0..18) {
+                val tx = Random.nextFloat() * (mapDef.worldSize - 320f) + 160f
+                val ty = Random.nextFloat() * (mapDef.worldSize - 320f) + 160f
+                val clearSpawn = hypot(tx - playerX, ty - playerY) > 220f
+                val clearBoss = hypot(tx - mapDef.bossSpawnX, ty - mapDef.bossSpawnY) > 160f
+                val clearOther = barrels.none { hypot(tx - it.x, ty - it.y) < 190f }
+                if (clearSpawn && clearBoss && clearOther && !hitsWall(tx, ty, 30f)) {
+                    barrels.add(ExplosiveBarrel(id = nextDynamicId++, x = tx, y = ty))
+                    break
+                }
+            }
+        }
+    }
+
+    private fun explodeBarrel(barrel: ExplosiveBarrel) {
+        if (barrel.exploded) return
+        barrel.exploded = true
+        triggerExplosion(barrel.x, barrel.y, barrel.blastRadius, 190 + mapDef.difficulty * 45, 0xFFFF6D00L, "БУМ!")
+    }
+
+    private fun triggerExplosion(cx: Float, cy: Float, radius: Float, damage: Int, color: Long, label: String) {
+        screenShake = max(screenShake, 13f)
+        spawnBurst(cx, cy, color, 28)
+        spawnBurst(cx, cy, 0xFFFACC15L, 14)
+        shockwaves.add(ShockwaveRing(cx, cy, radius = 16f, maxRadius = radius, color = color))
+        if (decals.size >= 45) decals.removeAt(0)
+        decals.add(GroundDecal(cx, cy, radius * 0.28f, 0xFF1F1614L, 18f, 18f, false))
+        floatingTexts.add(FloatingText(cx, cy - 28f, label, 0xFFFACC15L, 1.1f))
+
+        enemies.forEach { e ->
+            val d = hypot(e.x - cx, e.y - cy)
+            if (d < radius + e.radius) {
+                val falloff = (1f - (d / (radius + e.radius)) * 0.45f).coerceIn(0.55f, 1f)
+                val dmg = (damage * falloff).toInt()
+                e.hp = (e.hp - dmg).coerceAtLeast(0)
+                e.hitFlash = 0.22f
+                e.aggroed = true
+                val ang = atan2(e.y - cy, e.x - cx)
+                val pushed = resolveCircleWalls(e.x + cos(ang) * 75f, e.y + sin(ang) * 75f, e.radius)
+                e.x = pushed.first; e.y = pushed.second
+                floatingTexts.add(FloatingText(e.x, e.y - e.radius, "-$dmg", 0xFFFACC15L))
+            }
+        }
+        if (boss.alive && hypot(boss.x - cx, boss.y - cy) < radius + 40f) {
+            val bdmg = (damage * 1.15f).toInt()
+            boss.hp = (boss.hp - bdmg).coerceAtLeast(0)
+            boss.hitFlash = 0.20f
+            boss.dirtySync = true
+            floatingTexts.add(FloatingText(boss.x, boss.y - 46f, "-$bdmg", 0xFFFACC15L))
+            if (boss.hp <= 0) handleBossDefeated()
+        }
+        // Damage breakables in blast
+        breakables.forEach { bw ->
+            if (!bw.broken) {
+                val bx = bw.x + bw.w / 2f
+                val by = bw.y + bw.h / 2f
+                if (hypot(bx - cx, by - cy) < radius + 24f) {
+                    bw.hp = 0
+                    bw.broken = true
+                    spawnBurst(bx, by, 0xFFD97706L, 14)
+                    maybeSpawnPickup(bx, by, guaranteed = true)
+                    callbacks.onBreakableCoins(bw.rewardCoins, 25)
+                }
+            }
+        }
+        // Chain-react nearby explosive barrels!
+        barrels.forEach { other ->
+            if (!other.exploded && hypot(other.x - cx, other.y - cy) < radius + 16f) {
+                explodeBarrel(other)
+            }
+        }
+    }
+
+    private fun updateGrenades(dt: Float) {
+        val iter = grenades.iterator()
+        while (iter.hasNext()) {
+            val g = iter.next()
+            g.elapsed += dt
+            if (g.elapsed >= g.fuseSec) {
+                triggerExplosion(g.targetX, g.targetY, g.blastRadius, g.damage, 0xFFFF3B5CL, "БАБАХ!")
+                iter.remove()
+            }
+        }
+    }
+
+    private fun updateShockwaves(dt: Float) {
+        val iter = shockwaves.iterator()
+        while (iter.hasNext()) {
+            val s = iter.next()
+            s.life -= dt
+            val t = (1f - s.life / s.maxLife.coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            s.radius = 16f + (s.maxRadius - 16f) * t
+            if (s.life <= 0f) iter.remove()
+        }
+    }
+
+    private fun updateBarrels(dt: Float) {
+        barrels.forEach { b ->
+            if (b.hitFlash > 0f) b.hitFlash = max(0f, b.hitFlash - dt)
+        }
+    }
+
+    private fun maybeSpawnPickup(x: Float, y: Float, guaranteed: Boolean = false) {
+        if (!guaranteed && Random.nextFloat() > 0.38f) return
+        val roll = Random.nextInt(100)
+        val (kind, value) = when {
+            roll < 42 -> PickupKind.COINS to ((22 + mapDef.difficulty * 12) * mapDef.coinMultiplier * comboCoinMult).toInt()
+            roll < 64 -> PickupKind.MEDKIT to (maxHp * 0.22f).toInt().coerceAtLeast(18)
+            roll < 80 -> PickupKind.SHIELD to (maxArmor * 0.28f).toInt().coerceAtLeast(12)
+            roll < 92 -> PickupKind.TURBO to 5
+            else -> PickupKind.MAGNET to 6
+        }
+        pickups.add(
+            GroundPickup(
+                id = nextDynamicId++,
+                kind = kind,
+                x = x + (Random.nextFloat() - 0.5f) * 20f,
+                y = y + (Random.nextFloat() - 0.5f) * 20f,
+                value = value,
+                bobPhase = Random.nextFloat() * 6.28f
+            )
+        )
+    }
+
+    private fun updatePickups(dt: Float) {
+        val pullRadius = if (magnetTimer > 0f) 9999f else 125f
+        val iter = pickups.iterator()
+        while (iter.hasNext()) {
+            val p = iter.next()
+            p.life -= dt
+            if (p.life <= 0f) {
+                iter.remove()
+                continue
+            }
+            val dx = playerX - p.x
+            val dy = playerY - p.y
+            val dist = hypot(dx, dy)
+            if (dist < pullRadius && dist > 1f) {
+                val pullSpd = if (magnetTimer > 0f) 460f else 280f
+                p.x += (dx / dist) * pullSpd * dt
+                p.y += (dy / dist) * pullSpd * dt
+            }
+            if (dist < 28f) {
+                when (p.kind) {
+                    PickupKind.COINS -> {
+                        floatingTexts.add(FloatingText(playerX, playerY - 30f, "+${p.value}🪙", 0xFFFFB800L))
+                        spawnBurst(playerX, playerY, 0xFFFFB800L, 6)
+                        callbacks.onBreakableCoins(p.value, 6)
+                    }
+                    PickupKind.MEDKIT -> {
+                        hp = (hp + p.value).coerceAtMost(maxHp)
+                        floatingTexts.add(FloatingText(playerX, playerY - 30f, "+${p.value} HP", 0xFF22C55EL))
+                        spawnBurst(playerX, playerY, 0xFF22C55EL, 8)
+                    }
+                    PickupKind.SHIELD -> {
+                        armor = (armor + p.value).coerceAtMost(maxArmor)
+                        floatingTexts.add(FloatingText(playerX, playerY - 30f, "+${p.value} ЩИТ", 0xFF00E5FFL))
+                        spawnBurst(playerX, playerY, 0xFF00E5FFL, 8)
+                    }
+                    PickupKind.TURBO -> {
+                        turboTimer = max(turboTimer, p.value.toFloat())
+                        floatingTexts.add(FloatingText(playerX, playerY - 36f, "ТУРБО 5с!", 0xFFF97316L, 1.1f))
+                        spawnBurst(playerX, playerY, 0xFFF97316L, 10)
+                    }
+                    PickupKind.MAGNET -> {
+                        magnetTimer = max(magnetTimer, p.value.toFloat())
+                        floatingTexts.add(FloatingText(playerX, playerY - 36f, "МАГНИТ 6с!", 0xFFA855F7L, 1.1f))
+                        spawnBurst(playerX, playerY, 0xFFA855F7L, 10)
+                    }
+                }
+                iter.remove()
+            }
+        }
+    }
+
+    private fun updateArenaEvents(dt: Float) {
+        if (activeEvent != ArenaEventKind.NONE) {
+            eventTimer -= dt
+            if (eventTimer <= 0f) {
+                activeEvent = ArenaEventKind.NONE
+                nextEventCooldown = Random.nextFloat() * 14f + 32f
+            }
+            return
+        }
+        nextEventCooldown -= dt
+        if (nextEventCooldown <= 0f) {
+            val pick = listOf(ArenaEventKind.HORDE, ArenaEventKind.AIRDROP, ArenaEventKind.OVERCHARGE).random()
+            activeEvent = pick
+            eventBannerText = pick.title
+            eventBannerTimer = 4.2f
+            when (pick) {
+                ArenaEventKind.HORDE -> {
+                    eventTimer = 15f
+                    if (enemies.size < 20) spawnWaveEnemies(5)
+                    floatingTexts.add(FloatingText(playerX, playerY - 54f, "КРОВАВАЯ ОРДА!", 0xFFFF3B5CL, 1.8f))
+                }
+                ArenaEventKind.AIRDROP -> {
+                    eventTimer = 4f
+                    val dropPos = resolveCircleWalls(
+                        (playerX + (Random.nextFloat() - 0.5f) * 260f).coerceIn(100f, mapDef.worldSize - 100f),
+                        (playerY + (Random.nextFloat() - 0.5f) * 260f).coerceIn(100f, mapDef.worldSize - 100f),
+                        24f
+                    )
+                    chests.add(
+                        RoomChest(
+                            docId = "airdrop_${nextDynamicId++}",
+                            mapId = mapDef.id,
+                            x = dropPos.first.toDouble(),
+                            y = dropPos.second.toDouble(),
+                            tier = "GOLD",
+                            opened = false
+                        )
+                    )
+                    shockwaves.add(ShockwaveRing(dropPos.first, dropPos.second, radius = 14f, maxRadius = 110f, color = 0xFFFFB800L))
+                    addOrRefreshWorldPing("airdrop_${nextDynamicId}", dropPos.first, dropPos.second, "СБРОС ЛУТА!", 0xFFFFB800L)
+                    floatingTexts.add(FloatingText(playerX, playerY - 54f, "СБРОС СНАБЖЕНИЯ!", 0xFFFFB800L, 1.8f))
+                }
+                ArenaEventKind.OVERCHARGE -> {
+                    eventTimer = 12f
+                    ammoInMag = maxAmmo
+                    reloadTimer = 0f
+                    floatingTexts.add(FloatingText(playerX, playerY - 54f, "ПЕРЕГРУЗКА!", 0xFF00E5FFL, 1.8f))
+                }
+                ArenaEventKind.NONE -> Unit
+            }
         }
     }
 

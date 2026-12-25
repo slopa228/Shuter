@@ -23,10 +23,7 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function isValidMapId(mapId) {
-      return mapId in [
-        'ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss', 'survival_arena',
-        'story_outpost', 'story_metro', 'story_reactor', 'story_citadel'
-      ];
+      return mapId in ['ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss', 'survival_arena'];
     }
     function isValidHex(color) {
       return color is string && color.size() >= 4 && color.size() <= 9 && color.matches('^#[0-9a-fA-F]{3,8}$');
@@ -87,18 +84,6 @@ service cloud.firestore {
         data.bonusHp is int && data.bonusHp >= 0 && data.bonusHp <= 500 &&
         data.quantity is int && data.quantity >= 0 && data.quantity <= 999 &&
         data.equipped is bool &&
-        isValidTimestamp(data.createdAt) &&
-        isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidStoryProgress(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-        data.chapterIndex is int && data.chapterIndex >= 0 && data.chapterIndex <= 10 &&
-        data.checkpointIndex is int && data.checkpointIndex >= 0 && data.checkpointIndex <= 10 &&
-        data.currentCheckpointId is string && data.currentCheckpointId.size() >= 1 && data.currentCheckpointId.size() <= 64 &&
-        data.currentProgress is int && data.currentProgress >= 0 && data.currentProgress <= 10000 &&
-        data.completedIds is list && data.completedIds.size() <= 50 &&
-        data.lastSavedLabel is string && data.lastSavedLabel.size() <= 80 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -303,31 +288,6 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId);
       }
 
-      // Story mode campaign progress & checkpoints
-      match /story/{docId} {
-        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
-        allow list: if isValidId(userId) && isAdmin();
-        allow create: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
-          incoming().keys().hasAll([
-            'userId', 'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
-            'currentProgress', 'completedIds', 'lastSavedLabel', 'createdAt', 'updatedAt'
-          ]) &&
-          incoming().keys().hasOnly([
-            'userId', 'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
-            'currentProgress', 'completedIds', 'lastSavedLabel', 'createdAt', 'updatedAt'
-          ]) &&
-          incoming().userId == request.auth.uid &&
-          isValidStoryProgress(incoming());
-        allow update: if isValidId(userId) && isValidId(docId) && isOwner(userId) &&
-          isValidStoryProgress(incoming()) &&
-          incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'chapterIndex', 'checkpointIndex', 'currentCheckpointId',
-            'currentProgress', 'completedIds', 'lastSavedLabel', 'updatedAt'
-          ]);
-        allow delete: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
-      }
     }
 
     // --- REAL-TIME MULTIPLAYER MAP ROOMS ---
@@ -413,7 +373,7 @@ service cloud.firestore {
       // Live combat/loot event feed
       match /events/{eventId} {
         allow get: if isSignedIn() && isValidMapId(mapId) && isValidId(eventId);
-        allow list: if isSignedIn() && isValidMapId(mapId) && resource.data.mapId == mapId;
+        allow list: if isSignedIn() && isValidMapId(mapId);
         allow create: if isSignedIn() && isValidMapId(mapId) && isValidId(eventId) &&
           incoming().keys().hasAll([
             'mapId', 'userId', 'nickname', 'eventType', 'x', 'y', 'angle', 'weaponId', 'message', 'createdAt'

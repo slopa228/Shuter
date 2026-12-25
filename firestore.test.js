@@ -268,3 +268,70 @@ test("Shared chests and inventory subcollection work with strict ownership", asy
     })
   );
 });
+
+test("Room events, PvP hits, and admin audit logs allow descending createdAt queries", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: "ognenuidrakon@gmail.com", email_verified: true })
+    .firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("rooms").doc("ruins").collection("events").doc("ev_1").set({
+      mapId: "ruins",
+      userId: ALICE_UID,
+      nickname: "Alice",
+      eventType: "CHAT",
+      x: 320,
+      y: 240,
+      angle: 0,
+      weaponId: "rusty_pistol",
+      message: "Alice: Привет!",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("rooms").doc("ruins").collection("events")
+      .orderBy("createdAt", "desc")
+      .limit(35)
+      .get()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("pvp_rooms").doc("1234").collection("hits").doc("h_1").set({
+      senderUid: ALICE_UID,
+      targetUid: BOB_UID,
+      eventType: "HIT",
+      damage: 25,
+      shotX: 200,
+      shotY: 500,
+      shotAngle: 0,
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("pvp_rooms").doc("1234").collection("hits")
+      .orderBy("createdAt", "desc")
+      .limit(30)
+      .get()
+  );
+
+  await assertSucceeds(
+    adminDb.collection("admin_logs").doc("log_ban_1").set({
+      adminUid: ADMIN_UID,
+      targetUserId: BOB_UID,
+      targetNickname: "Bob",
+      deltaCoins: 0,
+      reason: "Блокировка аккаунта",
+      createdAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("admin_logs").orderBy("createdAt", "desc").limit(50).get()
+  );
+  await assertFails(
+    aliceDb.collection("admin_logs").orderBy("createdAt", "desc").limit(50).get()
+  );
+});
+

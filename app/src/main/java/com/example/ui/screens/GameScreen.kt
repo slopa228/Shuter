@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Whatshot
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
@@ -86,18 +88,23 @@ import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
+import com.example.game.ArenaEventKind
 import com.example.game.GameEngine
 import com.example.ui.AppScreen
 import com.example.ui.components.PixelHeroPortrait
+import com.example.ui.components.drawActiveGrenade
 import com.example.ui.components.drawBossSprite
 import com.example.ui.components.drawBreakableWall
 import com.example.ui.components.drawCompanionDrone
 import com.example.ui.components.drawEnemySprite
+import com.example.ui.components.drawExplosiveBarrel
 import com.example.ui.components.drawGroundDecal
+import com.example.ui.components.drawGroundPickup
 import com.example.ui.components.drawMapWorldLayer
 import com.example.ui.components.drawMinimapOverlay
 import com.example.ui.components.drawPixelChest
 import com.example.ui.components.drawRemotePlayer
+import com.example.ui.components.drawShockwaveRing
 import com.example.ui.components.drawTeleporterPad
 import com.example.ui.components.drawTopDownPlayer
 import com.example.ui.components.drawTrapPad
@@ -141,7 +148,16 @@ private data class HudSnapshot(
     val showBossBar: Boolean = false,
     val survivalWave: Int = 1,
     val isSurvival: Boolean = false,
-    val enemiesLeft: Int = 0
+    val enemiesLeft: Int = 0,
+    val comboCount: Int = 0,
+    val comboTimerFrac: Float = 0f,
+    val dodgeCooldownSec: Float = 0f,
+    val grenadeCooldownSec: Float = 0f,
+    val turboSec: Int = 0,
+    val magnetSec: Int = 0,
+    val activeEvent: ArenaEventKind = ArenaEventKind.NONE,
+    val eventBannerText: String = "",
+    val eventBannerVisible: Boolean = false
 )
 
 @Composable
@@ -295,7 +311,16 @@ fun GameScreen(
                         showBossBar = engine.boss.alive && (bDist < 960f || engine.boss.hp < engine.boss.maxHp),
                         survivalWave = engine.survivalWave,
                         isSurvival = engine.isSurvivalMode(),
-                        enemiesLeft = engine.enemies.size
+                        enemiesLeft = engine.enemies.size,
+                        comboCount = engine.comboCount,
+                        comboTimerFrac = (engine.comboTimer / engine.comboMaxTime.coerceAtLeast(0.1f)).coerceIn(0f, 1f),
+                        dodgeCooldownSec = engine.dodgeCooldown,
+                        grenadeCooldownSec = engine.grenadeCooldown,
+                        turboSec = if (engine.turboTimer > 0f) engine.turboTimer.toInt() + 1 else 0,
+                        magnetSec = if (engine.magnetTimer > 0f) engine.magnetTimer.toInt() + 1 else 0,
+                        activeEvent = engine.activeEvent,
+                        eventBannerText = engine.eventBannerText,
+                        eventBannerVisible = engine.eventBannerTimer > 0f
                     )
                     if (nextHud != hud) hud = nextHud
                 }
@@ -363,11 +388,19 @@ fun GameScreen(
                     drawTeleporterPad(tp.bx, tp.by, tp.color, elapsedSec)
                 }
 
-                // Breakable secret crates/walls
+                // Breakable secret crates/walls & explosive fuel barrels
                 engine.breakables.forEach { bw -> drawBreakableWall(bw) }
+                engine.barrels.forEach { barrel -> drawExplosiveBarrel(barrel, pulse) }
+
+                // Live magnetic ground pickups
+                engine.pickups.forEach { p -> drawGroundPickup(p, elapsedSec) }
 
                 // Chests
                 engine.chests.forEach { chest -> drawPixelChest(chest, pulse) }
+
+                // Shockwave blast rings & active arcing frag grenades
+                engine.shockwaves.forEach { s -> drawShockwaveRing(s) }
+                engine.grenades.forEach { g -> drawActiveGrenade(g, pulse) }
 
                 // Fast zero-allocation warm lantern pool & translucent flashlight cone
                 if (engine.alive) {
@@ -792,6 +825,90 @@ fun GameScreen(
             }
         }
 
+        // Dynamic Event / Buff / Combo Status Pills
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(top = if (isLandscape) 56.dp else 118.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (hud.eventBannerVisible || hud.activeEvent != ArenaEventKind.NONE) {
+                val evColor = Color(if (hud.activeEvent != ArenaEventKind.NONE) hud.activeEvent.accentHex else 0xFFFFB800L)
+                Surface(
+                    color = VoidBg.copy(alpha = 0.88f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.border(1.5.dp, evColor, RoundedCornerShape(8.dp))
+                ) {
+                    Text(
+                        text = hud.eventBannerText.ifBlank { hud.activeEvent.title },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = evColor,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (hud.comboCount >= 2) {
+                    Surface(
+                        color = VoidBg.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.border(1.5.dp, AmberGold, RoundedCornerShape(8.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "COMBO ×${hud.comboCount}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (hud.comboCount >= 4) DangerCrimson else AmberGold,
+                                fontSize = 11.sp
+                            )
+                            LinearProgressIndicator(
+                                progress = { hud.comboTimerFrac },
+                                color = if (hud.comboCount >= 4) DangerCrimson else AmberGold,
+                                trackColor = SlateSurface,
+                                modifier = Modifier.width(68.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                            )
+                        }
+                    }
+                }
+                if (hud.turboSec > 0) {
+                    Surface(
+                        color = Color(0xFFF97316).copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.border(1.dp, Color(0xFFF97316), RoundedCornerShape(6.dp))
+                    ) {
+                        Text(
+                            text = "ТУРБО ${hud.turboSec}с",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFFF97316),
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (hud.magnetSec > 0) {
+                    Surface(
+                        color = EpicViolet.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.border(1.dp, EpicViolet, RoundedCornerShape(6.dp))
+                    ) {
+                        Text(
+                            text = "МАГНИТ ${hud.magnetSec}с",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = EpicViolet,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Chat & Ping Floating Drawer
         if (showChat) {
             ChatAndPingPanel(
@@ -875,8 +992,36 @@ fun GameScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-                        // Left secondary buttons stack in landscape for comfortable thumb reach
+                        // Left secondary buttons stack with Dash Roll & Frag Grenade
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val dodgeReady = hud.dodgeCooldownSec <= 0f
+                                CircleActionButton(
+                                    icon = Icons.Default.Bolt,
+                                    label = if (dodgeReady) "РЫВОК" else "${hud.dodgeCooldownSec.toInt() + 1}с",
+                                    accent = if (dodgeReady) ElectricCyan else SlateBorder,
+                                    highlighted = dodgeReady,
+                                    sizeDp = 48,
+                                    modifier = Modifier.testTag("dodge_button")
+                                ) {
+                                    if (engine.triggerDodge(joyX, joyY)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                                val grenReady = hud.grenadeCooldownSec <= 0f
+                                CircleActionButton(
+                                    icon = Icons.Default.Whatshot,
+                                    label = if (grenReady) "ГРН" else "${hud.grenadeCooldownSec.toInt() + 1}с",
+                                    accent = if (grenReady) Color(0xFFF97316) else SlateBorder,
+                                    highlighted = grenReady,
+                                    sizeDp = 48,
+                                    modifier = Modifier.testTag("grenade_button")
+                                ) {
+                                    if (engine.triggerGrenade(profile)) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                }
+                            }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CircleActionButton(Icons.Default.MedicalServices, "$medkitCount", EmeraldHp, sizeDp = 48) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -994,11 +1139,12 @@ private fun CircleActionButton(
     accent: Color,
     highlighted: Boolean = false,
     sizeDp: Int,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
             .background(if (highlighted) accent else SlateSurface.copy(alpha = 0.90f))

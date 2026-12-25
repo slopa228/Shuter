@@ -23,9 +23,6 @@ import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
-import com.example.data.model.StoryCatalog
-import com.example.data.model.StoryObjectiveType
-import com.example.data.model.StoryProgress
 import com.example.data.remote.GameRepository
 import com.example.data.remote.NetworkDiagnostics
 import com.example.game.GameCallbacks
@@ -53,7 +50,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class AppScreen {
     MENU,
-    STORY,
     CREATOR,
     PLAY,
     MAPS,
@@ -132,6 +128,12 @@ class GameViewModel(
     private val _adminLogs = MutableStateFlow<List<AdminAuditLog>>(emptyList())
     val adminLogs: StateFlow<List<AdminAuditLog>> = _adminLogs.asStateFlow()
 
+    private val _adminLogsLoading = MutableStateFlow(false)
+    val adminLogsLoading: StateFlow<Boolean> = _adminLogsLoading.asStateFlow()
+
+    private val _adminLogsError = MutableStateFlow<String?>(null)
+    val adminLogsError: StateFlow<String?> = _adminLogsError.asStateFlow()
+
     private val _adminLoading = MutableStateFlow(false)
     val adminLoading: StateFlow<Boolean> = _adminLoading.asStateFlow()
 
@@ -143,8 +145,8 @@ class GameViewModel(
     private val _pendingCoinsOverride = MutableStateFlow<Long?>(null)
     private val _pendingEquippedOverrides = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val _pendingQtyDeltas = MutableStateFlow<Map<String, Long>>(emptyMap())
-    private val _pendingStoryOverride = MutableStateFlow<StoryProgress?>(null)
     private var adminPlayersObserverJob: Job? = null
+    private var adminLogsObserverJob: Job? = null
 
     private val _inspectedPlayer = MutableStateFlow<AdminPlayerDetails?>(null)
     val inspectedPlayer: StateFlow<AdminPlayerDetails?> = _inspectedPlayer.asStateFlow()
@@ -281,22 +283,6 @@ class GameViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
     }
 
-    val storyProgressState: StateFlow<StoryProgress> = if (offlineStore != null) {
-        offlineStore.storyProgress
-    } else {
-        combine(
-            repository.observeStoryProgress(currentUserId)
-                .catch { emit(null) },
-            _pendingStoryOverride
-        ) { remote, pending ->
-            pending ?: remote ?: StoryProgress(userId = currentUserId)
-        }.stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000L),
-            StoryProgress(userId = currentUserId)
-        )
-    }
-
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var isInForeground = true
     private val remoteHeartbeatMap = ConcurrentHashMap<String, Pair<String, Long>>()
@@ -386,7 +372,6 @@ class GameViewModel(
         GameCallbacks(
             onEnemyKilled = { coins, xp, _, _ ->
                 extrasStore.recordKill(1)
-                recordStoryObjective(StoryObjectiveType.KILLS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(coins, xp, killsDelta = 1)
                     updateExplorationProgress()
@@ -400,7 +385,6 @@ class GameViewModel(
             },
             onBossKilled = { bossName, coins, xp, x, y ->
                 extrasStore.recordBossKill()
-                recordStoryObjective(StoryObjectiveType.BOSS_KILLS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(coins, xp, bossKillsDelta = 1)
                     showMessage("БОСС ПОВЕРЖЕН! +$coins монет")
@@ -420,7 +404,6 @@ class GameViewModel(
             },
             onChestOpened = { loot ->
                 extrasStore.recordChest()
-                recordStoryObjective(StoryObjectiveType.CHESTS, 1)
                 if (offlineStore != null) {
                     offlineStore.grantGameplayReward(loot.coins, loot.xp, chestsDelta = 1)
                     if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
@@ -439,7 +422,9 @@ class GameViewModel(
                 }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
-                    repository.openRoomChest(_selectedMapId.value, loot.chestId)
+                    if (!loot.chestId.startsWith("airdrop_")) {
+                        repository.openRoomChest(_selectedMapId.value, loot.chestId)
+                    }
                     repository.grantGameplayReward(p, loot.coins, loot.xp, chestsDelta = 1)
                     if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
                         repository.addInventoryItem(
@@ -462,6 +447,7 @@ class GameViewModel(
             },
             onPlayerShot = { x, y, angle, weaponId ->
                 if (offlineStore != null) return@GameCallbacks
+                if (gameEngine.allyOnlineCount <= 0) return@GameCallbacks
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
                     repository.postRoomEvent(_selectedMapId.value, p.nickname, "SHOT", x, y, angle, weaponId, "")
@@ -640,12 +626,21 @@ class GameViewModel(
                 repository.resetRoomIfEmpty(leftMapId)
             }
         }
+        if (screen == AppScreen.PLAY && current != AppScreen.PLAY && !isOffline) {
+            val enterMapId = _selectedMapId.value
+            viewModelScope.launch {
+                withTimeoutOrNull(4_000L) { repository.ensureRoomInitialized(enterMapId) }
+            }
+        }
         if (screen == AppScreen.ADMIN) {
             startAdminPlayersObserver()
+            startAdminLogsObserver()
             refreshAdminData()
         } else {
             adminPlayersObserverJob?.cancel()
             adminPlayersObserverJob = null
+            adminLogsObserverJob?.cancel()
+            adminLogsObserverJob = null
         }
         if (screen == AppScreen.PVP) {
             startPvpLobbyObserver()
@@ -736,7 +731,8 @@ class GameViewModel(
                     val won = pvpEngine.localScore >= pvpEngine.targetScore
                     pvpEngine.localWon = won
                     if (won) {
-                        repository.grantGameplayReward(profile, 200, 45)
+                        val cur = profileState.value ?: profile
+                        repository.grantGameplayReward(cur, 200, 45)
                         showMessage("ПОБЕДА В ПвП! +200🪙")
                     }
                 }
@@ -755,8 +751,16 @@ class GameViewModel(
 
         pvpHitsJob?.cancel()
         pvpHitsJob = viewModelScope.launch {
-            val joinWallMs = System.currentTimeMillis() - 1500L
+            var seededInitialSnapshot = false
+            val joinWallMs = System.currentTimeMillis() - 25_000L
             repository.observePvpHits(code).collect { hits ->
+                if (!seededInitialSnapshot) {
+                    seededInitialSnapshot = true
+                    hits.forEach { h ->
+                        val createdMs = h.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                        if (createdMs < joinWallMs) processedPvpHitIds.add(h.docId)
+                    }
+                }
                 val curProfile = profileState.value ?: profile
                 for (h in hits) {
                     if (h.docId in processedPvpHitIds) continue
@@ -1420,111 +1424,6 @@ class GameViewModel(
         }
     }
 
-    // --- STORY MODE CHECKPOINTS ---
-    private fun persistStory(updated: StoryProgress, feedback: String? = null) {
-        if (offlineStore != null) {
-            offlineStore.saveStoryProgress(updated)
-            if (feedback != null) showMessage(feedback)
-            return
-        }
-        _pendingStoryOverride.value = updated
-        if (feedback != null) showMessage(feedback)
-        viewModelScope.launch {
-            val res = withTimeoutOrNull(8_000L) {
-                repository.saveStoryProgress(updated)
-            }
-            if (res != null && res.isSuccess) {
-                if (_pendingStoryOverride.value == updated) {
-                    _pendingStoryOverride.value = null
-                }
-            } else if (res != null && res.isFailure && feedback != null) {
-                showMessage("Сохранено локально (проверь связь с Firebase)")
-            }
-        }
-    }
-
-    private fun recordStoryObjective(type: StoryObjectiveType, delta: Int) {
-        val current = storyProgressState.value
-        val cp = StoryCatalog.activeCheckpoint(current) ?: return
-        if (cp.objectiveType != type) return
-        if (current.currentProgress >= cp.goalCount) return
-        val nextCount = (current.currentProgress + delta).coerceAtMost(cp.goalCount)
-        val label = if (nextCount >= cp.goalCount) "Цель выполнена: ${cp.title}" else cp.title
-        val updated = current.copy(
-            userId = currentUserId,
-            currentProgress = nextCount,
-            lastSavedLabel = label
-        )
-        persistStory(
-            updated,
-            feedback = if (nextCount >= cp.goalCount) "Сюжет: цель «${cp.title}» выполнена! Забери награду." else null
-        )
-    }
-
-    fun saveStoryCheckpointManual() {
-        val current = storyProgressState.value
-        val cp = StoryCatalog.activeCheckpoint(current) ?: return
-        val updated = current.copy(
-            userId = currentUserId,
-            lastSavedLabel = "Глава ${current.chapterIndex + 1} • ${cp.title}"
-        )
-        persistStory(updated, feedback = "Точка сохранения записана ✓")
-    }
-
-    fun claimStoryCheckpointAndAdvance() {
-        val current = storyProgressState.value
-        val cp = StoryCatalog.activeCheckpoint(current) ?: return
-        val ready = cp.objectiveType == StoryObjectiveType.DIALOGUE || current.currentProgress >= cp.goalCount
-        if (!ready) {
-            showMessage("Сначала выполните цель задания!")
-            return
-        }
-        // Grant story reward coins & XP
-        if (offlineStore != null) {
-            offlineStore.grantGameplayReward(cp.rewardCoins, cp.rewardXp)
-        } else {
-            profileState.value?.let { p ->
-                viewModelScope.launch {
-                    repository.grantGameplayReward(p, cp.rewardCoins, cp.rewardXp)
-                }
-            }
-        }
-        val (nextCh, nextCpIdx) = StoryCatalog.nextPosition(current.chapterIndex, current.checkpointIndex)
-        val nextCpDef = StoryCatalog.chapters.getOrNull(nextCh)?.checkpoints?.getOrNull(nextCpIdx)
-        val updated = StoryProgress(
-            userId = currentUserId,
-            chapterIndex = nextCh,
-            checkpointIndex = nextCpIdx,
-            currentCheckpointId = nextCpDef?.id ?: "completed",
-            currentProgress = 0,
-            completedIds = (current.completedIds + cp.id).distinct(),
-            lastSavedLabel = if (nextCpDef != null) {
-                "Глава ${nextCh + 1} • ${nextCpDef.title}"
-            } else {
-                "Кампания завершена!"
-            }
-        )
-        persistStory(updated, feedback = "Точка сохранена! +${cp.rewardCoins}🪙 +${cp.rewardXp} XP")
-    }
-
-    fun playStoryChapter(mapId: String) {
-        switchMap(mapId)
-        navigateTo(AppScreen.PLAY)
-    }
-
-    fun resetStoryProgress() {
-        val fresh = StoryProgress(
-            userId = currentUserId,
-            chapterIndex = 0,
-            checkpointIndex = 0,
-            currentCheckpointId = "ch1_cp1",
-            currentProgress = 0,
-            completedIds = emptyList(),
-            lastSavedLabel = "Глава 1 • Пробуждение у костра"
-        )
-        persistStory(fresh, feedback = "Сюжет сброшен к первой точке сохранения")
-    }
-
     // --- ADMIN ACTIONS ---
     private var adminRefreshJob: Job? = null
 
@@ -1554,15 +1453,81 @@ class GameViewModel(
         }
     }
 
+    private fun startAdminLogsObserver() {
+        if (isOffline) return
+        if (!_isAdmin.value && !repository.isOwnerAccount()) return
+        adminLogsObserverJob?.cancel()
+        adminLogsObserverJob = viewModelScope.launch {
+            repository.observeAdminAuditLogs()
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _adminLogsError.value = "Ошибка журнала (${fsError?.code ?: "ERR"}): ${fsError?.localizedMessage ?: error.localizedMessage ?: "нет доступа"}"
+                    _adminLogsLoading.value = false
+                }
+                .collect { liveLogs ->
+                    _adminLogs.value = liveLogs
+                    _adminLogsError.value = null
+                    _adminLogsLoading.value = false
+                }
+        }
+    }
+
+    fun refreshAdminLogs() {
+        if (isOffline) {
+            _adminLogsError.value = "Офлайн-режим: журнал доступен только онлайн."
+            _adminLogsLoading.value = false
+            return
+        }
+        if (!_isAdmin.value && !repository.isOwnerAccount()) {
+            _adminLogsError.value = "Нет прав администратора для просмотра журнала."
+            _adminLogsLoading.value = false
+            return
+        }
+        viewModelScope.launch {
+            _adminLogsError.value = null
+            if (_adminLogs.value.isEmpty()) {
+                _adminLogsLoading.value = true
+            }
+            try {
+                val lRes = withTimeoutOrNull(8_000L) {
+                    repository.adminFetchAuditLogs()
+                }
+                if (lRes != null && lRes.isSuccess) {
+                    _adminLogs.value = lRes.getOrDefault(emptyList())
+                    _adminLogsError.value = null
+                } else {
+                    val err = lRes?.exceptionOrNull()
+                    val code = (err as? FirebaseFirestoreException)?.code
+                    _adminLogsError.value = if (lRes == null) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут загрузки журнала")
+                    } else if (code == FirebaseFirestoreException.Code.UNAVAILABLE) {
+                        NetworkDiagnostics.explainFirestoreFailure(appCtx, err.localizedMessage)
+                    } else {
+                        "Ошибка журнала (${code ?: "ERR"}): ${err?.localizedMessage ?: "нет доступа"}"
+                    }
+                }
+            } finally {
+                _adminLogsLoading.value = false
+            }
+        }
+    }
+
     fun refreshAdminData() {
         if (isOffline) {
             _adminError.value = "Офлайн-режим: список игроков доступен только после входа через Google."
             _adminLoading.value = false
+            _adminLogsError.value = "Офлайн-режим: журнал доступен только онлайн."
+            _adminLogsLoading.value = false
             return
         }
         if (!_isAdmin.value && !repository.isOwnerAccount()) {
             _adminError.value = "Нет подтверждённых прав администратора. Проверьте вход под аккаунтом владельца."
             _adminLoading.value = false
+            _adminLogsError.value = "Нет прав администратора для просмотра журнала."
+            _adminLogsLoading.value = false
             return
         }
         if (repository.isOwnerAccount() && !_isAdmin.value) {
@@ -1583,14 +1548,7 @@ class GameViewModel(
             _adminLoading.value = _adminPlayers.value.isEmpty()
 
             // Load audit logs independently so slow logs never block the list or future refreshes
-            viewModelScope.launch {
-                val lRes = withTimeoutOrNull(8_000L) {
-                    repository.adminFetchAuditLogs()
-                }
-                if (lRes != null && lRes.isSuccess) {
-                    _adminLogs.value = lRes.getOrDefault(emptyList())
-                }
-            }
+            refreshAdminLogs()
 
             try {
                 val pRes = withTimeoutOrNull(8_000L) {
@@ -2014,7 +1972,7 @@ class GameViewModel(
     }
 
     companion object {
-        private const val PLAYER_STALE_TIMEOUT_MS = 6_000L
-        private const val PLAYER_INITIAL_MAX_AGE_MS = 25_000L
+        private const val PLAYER_STALE_TIMEOUT_MS = 15_000L
+        private const val PLAYER_INITIAL_MAX_AGE_MS = 45_000L
     }
 }

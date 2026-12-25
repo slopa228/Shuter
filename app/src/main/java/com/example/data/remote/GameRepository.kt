@@ -11,13 +11,13 @@ import com.example.data.model.RoomBoss
 import com.example.data.model.RoomChest
 import com.example.data.model.RoomEvent
 import com.example.data.model.RoomPlayer
-import com.example.data.model.StoryProgress
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -47,11 +47,14 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    private fun safeNickname(raw: String, fallback: String = "Боец"): String =
+        raw.trim().take(20).let { if (it.length < 2) fallback else it }
+
     // --- ADMIN VERIFICATION (mirrors firestore.rules isAdmin()) ---
     suspend fun checkAdminAccess(): Boolean {
         return try {
             val user = auth.currentUser ?: return false
-            if (user.email == BOOTSTRAP_ADMIN_EMAIL && user.isEmailVerified) return true
+            if (user.email.equals(BOOTSTRAP_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified) return true
             val doc = db.collection("admins").document(user.uid).get().await()
             doc.exists()
         } catch (e: CancellationException) {
@@ -225,70 +228,6 @@ class GameRepository(private val db: FirebaseFirestore) {
                     throw error
                 }
         )
-    }
-
-    fun observeStoryProgress(userId: String): Flow<StoryProgress?> = flow {
-        val path = "players/$userId/story/progress"
-        emitAll(
-            db.collection("players").document(userId)
-                .collection("story").document("progress")
-                .snapshots()
-                .map { snap ->
-                    if (!snap.exists()) null
-                    else snap.toObject(StoryProgress::class.java, ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    safeCatchLog(error, OperationType.GET, path, userId)
-                    throw error
-                }
-        )
-    }
-
-    suspend fun saveStoryProgress(progress: StoryProgress): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val docRef = db.collection("players").document(uid).collection("story").document("progress")
-        return try {
-            val snap = docRef.get().await()
-            val cleanIds = progress.completedIds.distinct().take(50)
-            val safeChapter = progress.chapterIndex.coerceIn(0, 10)
-            val safeCheckpoint = progress.checkpointIndex.coerceIn(0, 10)
-            val safeCpId = progress.currentCheckpointId.take(64).ifBlank { "ch1_cp1" }
-            val safeCount = progress.currentProgress.coerceIn(0, 10000)
-            val safeLabel = progress.lastSavedLabel.take(80)
-            if (!snap.exists()) {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "chapterIndex" to safeChapter,
-                        "checkpointIndex" to safeCheckpoint,
-                        "currentCheckpointId" to safeCpId,
-                        "currentProgress" to safeCount,
-                        "completedIds" to cleanIds,
-                        "lastSavedLabel" to safeLabel,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.update(
-                    mapOf(
-                        "chapterIndex" to safeChapter,
-                        "checkpointIndex" to safeCheckpoint,
-                        "currentCheckpointId" to safeCpId,
-                        "currentProgress" to safeCount,
-                        "completedIds" to cleanIds,
-                        "lastSavedLabel" to safeLabel,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "players/$uid/story/progress")
-            Result.failure(e)
-        }
     }
 
     suspend fun saveAppearance(
@@ -818,12 +757,12 @@ class GameRepository(private val db: FirebaseFirestore) {
         val path = "rooms/$mapId/events"
         emitAll(
             db.collection("rooms").document(mapId).collection("events")
-                .whereEqualTo("mapId", mapId)
-                .limit(25)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(35)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(RoomEvent::class.java, ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
                 .catch { error ->
                     safeCatchLog(error, OperationType.LIST, path, uid)
@@ -851,7 +790,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         val payload = mapOf(
             "userId" to uid,
             "mapId" to mapId,
-            "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+            "nickname" to safeNickname(profile.nickname),
             "x" to x.toDouble().coerceIn(0.0, 4000.0),
             "y" to y.toDouble().coerceIn(0.0, 4000.0),
             "aimAngle" to aimAngle.toDouble().coerceIn(-10.0, 10.0),
@@ -963,7 +902,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "mapId" to mapId,
                     "userId" to uid,
-                    "nickname" to nickname.take(20).ifBlank { "Боец" },
+                    "nickname" to safeNickname(nickname),
                     "eventType" to eventType,
                     "x" to x.toDouble().coerceIn(0.0, 4000.0),
                     "y" to y.toDouble().coerceIn(0.0, 4000.0),
@@ -1109,11 +1048,124 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    private fun parseAuditLogSafe(doc: com.google.firebase.firestore.DocumentSnapshot): AdminAuditLog? {
+        return try {
+            val rawDelta = doc.get("deltaCoins")
+            val safeDelta = when (rawDelta) {
+                is Number -> rawDelta.toLong()
+                is String -> rawDelta.filter { it.isDigit() || it == '-' }.toLongOrNull() ?: 0L
+                else -> 0L
+            }
+            AdminAuditLog(
+                docId = doc.id,
+                adminUid = doc.getString("adminUid").orEmpty(),
+                targetUserId = doc.getString("targetUserId").orEmpty(),
+                targetNickname = doc.getString("targetNickname").orEmpty().ifBlank { "Игрок" },
+                deltaCoins = safeDelta,
+                reason = doc.getString("reason").orEmpty().ifBlank { "Операция администратора" },
+                createdAt = doc.getTimestamp("createdAt", ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun writeAdminAuditLog(
+        adminUid: String,
+        targetUserId: String,
+        targetNickname: String,
+        deltaCoins: Long,
+        reason: String
+    ) {
+        val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        val safeReason = reason.trim().take(120).ifBlank { "Операция администратора" }
+        val payload = mapOf(
+            "adminUid" to adminUid,
+            "targetUserId" to targetUserId.ifBlank { adminUid },
+            "targetNickname" to targetNickname.trim().take(30).ifBlank { "Игрок" },
+            "deltaCoins" to deltaCoins.coerceIn(-MAX_COINS, MAX_COINS),
+            "reason" to safeReason,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        val ref = db.collection("admin_logs").document(logId)
+        try {
+            withTimeoutOrNull(6_000L) {
+                try {
+                    ref.set(payload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        auth.currentUser?.getIdToken(true)?.await()
+                        ref.set(payload).await()
+                    } else {
+                        throw e
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "admin_logs")
+        }
+    }
+
+    fun observeAdminAuditLogs(): Flow<List<AdminAuditLog>> = flow {
+        emitAll(
+            db.collection("admin_logs")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
+                .snapshots()
+                .map { snap ->
+                    snap.documents
+                        .mapNotNull { parseAuditLogSafe(it) }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                }
+                .catch { error ->
+                    safeCatchLog(error, OperationType.LIST, "admin_logs", null)
+                    throw error
+                }
+        )
+    }
+
     suspend fun adminFetchAuditLogs(): Result<List<AdminAuditLog>> {
         return try {
-            val snap = db.collection("admin_logs").limit(50).get().await()
-            val logs = snap.toObjects(AdminAuditLog::class.java, ServerTimestampBehavior.ESTIMATE)
-                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+            var snap = try {
+                db.collection("admin_logs")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(50)
+                    .get()
+                    .await()
+            } catch (e: FirebaseFirestoreException) {
+                when (e.code) {
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                        auth.currentUser?.getIdToken(true)?.await()
+                        db.collection("admin_logs")
+                            .orderBy("createdAt", Query.Direction.DESCENDING)
+                            .limit(50)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    FirebaseFirestoreException.Code.UNAVAILABLE -> {
+                        ensureNetworkEnabled()
+                        db.collection("admin_logs")
+                            .orderBy("createdAt", Query.Direction.DESCENDING)
+                            .limit(50)
+                            .get(Source.SERVER)
+                            .await()
+                    }
+                    else -> throw e
+                }
+            }
+            if (snap.isEmpty && snap.metadata.isFromCache) {
+                ensureNetworkEnabled()
+                snap = db.collection("admin_logs")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .limit(50)
+                    .get(Source.SERVER)
+                    .await()
+            }
+            val logs = snap.documents
+                .mapNotNull { parseAuditLogSafe(it) }
+                .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
             Result.success(logs)
         } catch (e: CancellationException) {
             throw e
@@ -1165,21 +1217,13 @@ class GameRepository(private val db: FirebaseFirestore) {
                     else -> throw e
                 }
             }
-            // Fire audit log without blocking the coin grant response
-            val logId = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
-            val safeLogDelta = actualDelta.coerceIn(-MAX_COINS, MAX_COINS)
-            db.collection("admin_logs").document(logId).set(
-                mapOf(
-                    "adminUid" to adminUid,
-                    "targetUserId" to targetId,
-                    "targetNickname" to target.nickname.take(30),
-                    "deltaCoins" to safeLogDelta,
-                    "reason" to reason.take(120).ifBlank { "Корректировка баланса" },
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).addOnFailureListener { e ->
-                handleFirestoreError(e, OperationType.CREATE, "admin_logs")
-            }
+            writeAdminAuditLog(
+                adminUid = adminUid,
+                targetUserId = targetId,
+                targetNickname = target.nickname,
+                deltaCoins = actualDelta,
+                reason = reason.ifBlank { "Корректировка баланса" }
+            )
             Result.success(newCoins)
         } catch (e: CancellationException) {
             throw e
@@ -1203,6 +1247,7 @@ class GameRepository(private val db: FirebaseFirestore) {
     }
 
     suspend fun adminSetBanned(target: PlayerProfile, banned: Boolean): Result<Unit> {
+        val adminUid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
         val targetId = target.docId.ifBlank { target.userId }
         return try {
             db.collection("players").document(targetId).update(
@@ -1211,6 +1256,13 @@ class GameRepository(private val db: FirebaseFirestore) {
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            writeAdminAuditLog(
+                adminUid = adminUid,
+                targetUserId = targetId,
+                targetNickname = target.nickname,
+                deltaCoins = 0L,
+                reason = if (banned) "Блокировка аккаунта" else "Разблокировка аккаунта"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1256,6 +1308,13 @@ class GameRepository(private val db: FirebaseFirestore) {
                 )
             )
             batch.commit().await()
+            writeAdminAuditLog(
+                adminUid = adminUid,
+                targetUserId = targetId,
+                targetNickname = target.nickname,
+                deltaCoins = 0L,
+                reason = if (makeAdmin) "Выданы права администратора" else "Сняты права администратора"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1300,6 +1359,13 @@ class GameRepository(private val db: FirebaseFirestore) {
                 mapOf("equippedWeaponId" to w.id, "updatedAt" to FieldValue.serverTimestamp())
             )
             batch.commit().await()
+            writeAdminAuditLog(
+                adminUid = uid,
+                targetUserId = uid,
+                targetNickname = auth.currentUser?.displayName?.take(30)?.ifBlank { "Админ" } ?: "Админ",
+                deltaCoins = 0L,
+                reason = "Выдано оружие: ${w.name}"
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1314,6 +1380,7 @@ class GameRepository(private val db: FirebaseFirestore) {
         val uid = requireUserId()
         emitAll(
             db.collection("leaderboard")
+                .orderBy("totalKills", Query.Direction.DESCENDING)
                 .limit(50)
                 .snapshots()
                 .map { snap ->
@@ -1333,7 +1400,7 @@ class GameRepository(private val db: FirebaseFirestore) {
             db.collection("leaderboard").document(uid).set(
                 mapOf(
                     "userId" to uid,
-                    "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+                    "nickname" to safeNickname(profile.nickname),
                     "level" to profile.level.coerceIn(1L, 999L),
                     "totalKills" to profile.totalKills.coerceAtLeast(0L),
                     "bossKills" to profile.bossKills.coerceAtLeast(0L),
@@ -1384,7 +1451,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                 db.collection("gifts").document(giftId),
                 mapOf(
                     "senderUid" to uid,
-                    "senderNick" to sender.nickname.take(20).ifBlank { "Боец" },
+                    "senderNick" to safeNickname(sender.nickname),
                     "recipientUid" to recipientUid,
                     "giftType" to "COINS",
                     "amount" to safeAmt.toLong(),
@@ -1413,7 +1480,7 @@ class GameRepository(private val db: FirebaseFirestore) {
             db.collection("gifts").document(giftId).set(
                 mapOf(
                     "senderUid" to uid,
-                    "senderNick" to sender.nickname.take(20).ifBlank { "Боец" },
+                    "senderNick" to safeNickname(sender.nickname),
                     "recipientUid" to recipientUid,
                     "giftType" to "MEDKIT",
                     "amount" to 1L,
@@ -1497,11 +1564,12 @@ class GameRepository(private val db: FirebaseFirestore) {
         val uid = requireUserId()
         emitAll(
             db.collection("pvp_rooms").document(roomCode).collection("hits")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(30)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(com.example.data.model.PvpHitEvent::class.java, ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                 }
                 .catch { error ->
                     safeCatchLog(error, OperationType.LIST, "pvp_rooms/$roomCode/hits", uid)
@@ -1512,29 +1580,46 @@ class GameRepository(private val db: FirebaseFirestore) {
 
     suspend fun createPvpRoom(host: PlayerProfile): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Не авторизован"))
-        val code = ((1000..9999).random()).toString()
-        val ref = db.collection("pvp_rooms").document(code)
         return try {
-            ref.set(
-                mapOf(
-                    "roomCode" to code,
-                    "hostUid" to uid,
-                    "hostNick" to host.nickname.take(20).ifBlank { "Хост" },
-                    "guestUid" to "",
-                    "guestNick" to "",
-                    "status" to "WAITING",
-                    "hostScore" to 0L,
-                    "guestScore" to 0L,
-                    "targetScore" to 5L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(code)
+            var lastError: Exception? = null
+            for (attempt in 0..3) {
+                val code = ((1000..9999).random()).toString()
+                val ref = db.collection("pvp_rooms").document(code)
+                val exists = try {
+                    ref.get().await().exists()
+                } catch (_: Exception) {
+                    false
+                }
+                if (exists) continue
+                try {
+                    ref.set(
+                        mapOf(
+                            "roomCode" to code,
+                            "hostUid" to uid,
+                            "hostNick" to safeNickname(host.nickname, "Хост"),
+                            "guestUid" to "",
+                            "guestNick" to "",
+                            "status" to "WAITING",
+                            "hostScore" to 0L,
+                            "guestScore" to 0L,
+                            "targetScore" to 5L,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    return Result.success(code)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    handleFirestoreError(e, OperationType.CREATE, ref.path)
+                }
+            }
+            Result.failure(lastError ?: IllegalStateException("Не удалось подобрать свободный код комнаты"))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, ref.path)
+            handleFirestoreError(e, OperationType.CREATE, "pvp_rooms")
             Result.failure(e)
         }
     }
@@ -1552,12 +1637,12 @@ class GameRepository(private val db: FirebaseFirestore) {
                 ref.update(
                     mapOf(
                         "guestUid" to uid,
-                        "guestNick" to guest.nickname.take(20).ifBlank { "Гость" },
+                        "guestNick" to safeNickname(guest.nickname, "Гость"),
                         "status" to "ACTIVE",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                Result.success(room.copy(guestUid = uid, guestNick = guest.nickname.take(20), status = "ACTIVE"))
+                Result.success(room.copy(guestUid = uid, guestNick = safeNickname(guest.nickname, "Гость"), status = "ACTIVE"))
             } else if (room.hostUid == uid || room.guestUid == uid) {
                 Result.success(room)
             } else {
@@ -1589,7 +1674,7 @@ class GameRepository(private val db: FirebaseFirestore) {
             db.collection("pvp_rooms").document(roomCode).collection("players").document(uid).set(
                 mapOf(
                     "userId" to uid,
-                    "nickname" to profile.nickname.take(20).ifBlank { "Боец" },
+                    "nickname" to safeNickname(profile.nickname),
                     "x" to x.toDouble().coerceIn(0.0, 2000.0),
                     "y" to y.toDouble().coerceIn(0.0, 1600.0),
                     "aimAngle" to aimAngle.toDouble().coerceIn(-10.0, 10.0),

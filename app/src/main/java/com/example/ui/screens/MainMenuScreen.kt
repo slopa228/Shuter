@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PlayArrow
@@ -104,7 +103,6 @@ fun MainMenuScreen(
     selectedMapId: String,
     onlineCount: Int,
     giftCount: Int,
-    storySubtitle: String = "Кампания",
     isAdmin: Boolean,
     isOffline: Boolean,
     onPlay: () -> Unit,
@@ -247,7 +245,6 @@ fun MainMenuScreen(
                                 )
                                 MenuTileGrid(
                                     giftCount = giftCount,
-                                    storySubtitle = storySubtitle,
                                     isAdmin = isAdmin,
                                     pulse = pulse,
                                     onNavigate = onNavigate
@@ -302,7 +299,6 @@ fun MainMenuScreen(
                                 )
                                 MenuTileGrid(
                                     giftCount = giftCount,
-                                    storySubtitle = storySubtitle,
                                     isAdmin = isAdmin,
                                     pulse = pulse,
                                     onNavigate = onNavigate
@@ -843,22 +839,11 @@ private fun PrimaryPlayActions(
 @Composable
 private fun MenuTileGrid(
     giftCount: Int,
-    storySubtitle: String,
     isAdmin: Boolean,
     pulse: Float,
     onNavigate: (AppScreen) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Prominent full-width Story Mode campaign banner tile
-        MenuTile(
-            icon = Icons.Default.Flag,
-            label = "Сюжет",
-            subtitle = storySubtitle,
-            accent = AmberGold,
-            testTag = "menu_story_tile",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { onNavigate(AppScreen.STORY) }
-        )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MenuTile(
                 icon = Icons.Default.Map,
