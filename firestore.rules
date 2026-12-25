@@ -23,7 +23,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
     function isValidMapId(mapId) {
-      return mapId in ['ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss', 'survival_arena'];
+      return mapId in [
+        'ruins', 'cyber_city', 'lava_core', 'frozen_citadel', 'void_station', 'shadow_abyss', 'survival_arena',
+        'story_outpost', 'story_metro', 'story_reactor', 'story_citadel'
+      ];
     }
     function isValidHex(color) {
       return color is string && color.size() >= 4 && color.size() <= 9 && color.matches('^#[0-9a-fA-F]{3,8}$');

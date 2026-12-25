@@ -124,7 +124,8 @@ data class GameMapDef(
     val playerSpawnX: Float,
     val playerSpawnY: Float,
     val bossSpawnX: Float,
-    val bossSpawnY: Float
+    val bossSpawnY: Float,
+    val isStoryMap: Boolean = false
 )
 
 object GameCatalog {
@@ -320,7 +321,17 @@ object GameCatalog {
         ExtraCatalog.buildSurvivalArenaMap()
     )
 
-    fun mapById(id: String): GameMapDef = maps.firstOrNull { it.id == id } ?: maps.first()
+    val storyMaps = listOf(
+        StoryMaps.buildStoryOutpostMap(),
+        StoryMaps.buildStoryMetroMap(),
+        StoryMaps.buildStoryReactorMap(),
+        StoryMaps.buildStoryCitadelMap()
+    )
+
+    val allMaps: List<GameMapDef> get() = maps + storyMaps
+
+    fun mapById(id: String): GameMapDef =
+        allMaps.firstOrNull { it.id == id } ?: maps.first()
 
     // --- 1. ДРЕВНИЕ РУИНЫ (2800x2800) ---
     private fun buildRuinsMap(): GameMapDef {

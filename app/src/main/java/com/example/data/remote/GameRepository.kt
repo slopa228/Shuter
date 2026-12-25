@@ -640,40 +640,131 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun resetRoomChestsAndBoss(mapId: String): Result<Unit> {
+    suspend fun resetRoomChestsAndBoss(mapId: String): Result<Boolean> {
         val mapDef = GameCatalog.mapById(mapId)
         return try {
             val roomRef = db.collection("rooms").document(mapId)
+            val chestsRef = roomRef.collection("chests")
+            val chestSnap = chestsRef.whereEqualTo("mapId", mapId).get(Source.SERVER).await()
+            val bossRef = roomRef.collection("boss").document("main")
+            val bossSnap = bossRef.get(Source.SERVER).await()
+
             val batch = db.batch()
-            mapDef.chestSpawns.forEach { spawn ->
-                batch.update(
-                    roomRef.collection("chests").document(spawn.id),
+            var hasChanges = false
+            val existingChestIds = mutableSetOf<String>()
+            chestSnap.documents.forEach { doc ->
+                existingChestIds.add(doc.id)
+                val opened = doc.getBoolean("opened") == true
+                if (opened) {
+                    batch.update(
+                        chestsRef.document(doc.id),
+                        mapOf(
+                            "opened" to false,
+                            "openedBy" to "",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    hasChanges = true
+                }
+            }
+            mapDef.chestSpawns.filter { it.id !in existingChestIds }.forEach { spawn ->
+                batch.set(
+                    chestsRef.document(spawn.id),
                     mapOf(
+                        "mapId" to mapId,
+                        "x" to spawn.x.toDouble(),
+                        "y" to spawn.y.toDouble(),
+                        "tier" to spawn.tier,
                         "opened" to false,
                         "openedBy" to "",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                hasChanges = true
             }
-            batch.update(
-                roomRef.collection("boss").document("main"),
-                mapOf(
-                    "x" to mapDef.bossSpawnX.toDouble(),
-                    "y" to mapDef.bossSpawnY.toDouble(),
-                    "hp" to mapDef.bossMaxHp.toLong(),
-                    "phase" to 1L,
-                    "ability" to "IDLE",
-                    "alive" to true,
-                    "lastAttackerUid" to "",
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (!bossSnap.exists()) {
+                batch.set(
+                    bossRef,
+                    mapOf(
+                        "mapId" to mapId,
+                        "bossType" to mapDef.bossType,
+                        "name" to mapDef.bossName,
+                        "x" to mapDef.bossSpawnX.toDouble(),
+                        "y" to mapDef.bossSpawnY.toDouble(),
+                        "hp" to mapDef.bossMaxHp.toLong(),
+                        "maxHp" to mapDef.bossMaxHp.toLong(),
+                        "phase" to 1L,
+                        "ability" to "IDLE",
+                        "alive" to true,
+                        "lastAttackerUid" to "",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
-            Result.success(Unit)
+                hasChanges = true
+            } else {
+                val alive = bossSnap.getBoolean("alive") ?: true
+                val hp = bossSnap.getLong("hp") ?: mapDef.bossMaxHp.toLong()
+                if (!alive || hp < mapDef.bossMaxHp.toLong()) {
+                    batch.update(
+                        bossRef,
+                        mapOf(
+                            "x" to mapDef.bossSpawnX.toDouble(),
+                            "y" to mapDef.bossSpawnY.toDouble(),
+                            "hp" to mapDef.bossMaxHp.toLong(),
+                            "phase" to 1L,
+                            "ability" to "IDLE",
+                            "alive" to true,
+                            "lastAttackerUid" to "",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    hasChanges = true
+                }
+            }
+            if (hasChanges) {
+                batch.commit().await()
+            }
+            Result.success(hasChanges)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "rooms/$mapId")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks live players on the server for [mapId]. If nobody else (fresh within
+     * [staleThresholdMs]) is currently inside the room, automatically refreshes
+     * opened chests and respawns/heals the boss so the empty map stays fresh.
+     */
+    suspend fun resetRoomIfEmpty(
+        mapId: String,
+        staleThresholdMs: Long = 45_000L
+    ): Result<Boolean> {
+        val myUid = auth.currentUser?.uid
+        return try {
+            val playersSnap = db.collection("rooms").document(mapId).collection("players")
+                .whereEqualTo("mapId", mapId)
+                .get(Source.SERVER)
+                .await()
+            val nowMs = System.currentTimeMillis()
+            val hasOtherActivePlayer = playersSnap.documents.any { doc ->
+                val uid = doc.getString("userId") ?: doc.id
+                if (myUid != null && uid == myUid) return@any false
+                val tsMs = doc.getTimestamp("updatedAt", ServerTimestampBehavior.ESTIMATE)
+                    ?.toDate()?.time
+                tsMs == null || (nowMs - tsMs) < staleThresholdMs
+            }
+            if (hasOtherActivePlayer) {
+                Result.success(false)
+            } else {
+                resetRoomChestsAndBoss(mapId)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "rooms/$mapId/players")
             Result.failure(e)
         }
     }

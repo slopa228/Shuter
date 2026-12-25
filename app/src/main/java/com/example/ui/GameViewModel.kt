@@ -594,7 +594,7 @@ class GameViewModel(
                 delay(1_000L)
                 if (_isInitializing.value) continue
                 if (!isInForeground) continue
-                if (_currentScreen.value == AppScreen.PVP || _currentScreen.value == AppScreen.MENU) continue
+                if (_currentScreen.value != AppScreen.PLAY) continue
                 val next = _mapResetSecondsLeft.value - 1
                 if (next == 30) {
                     _mapResetSecondsLeft.value = next
@@ -631,6 +631,15 @@ class GameViewModel(
             returnScreen = current
         }
         _currentScreen.value = screen
+        if (current == AppScreen.PLAY && screen != AppScreen.PLAY && !isOffline) {
+            val leftMapId = _selectedMapId.value
+            presenceJob?.cancel()
+            bossSyncJob?.cancel()
+            cleanupScope.launch {
+                repository.removePlayerPresence(leftMapId)
+                repository.resetRoomIfEmpty(leftMapId)
+            }
+        }
         if (screen == AppScreen.ADMIN) {
             startAdminPlayersObserver()
             refreshAdminData()
@@ -857,8 +866,16 @@ class GameViewModel(
         mapSwitchJob = viewModelScope.launch {
             if (oldMap != mapId) {
                 withTimeoutOrNull(2_000L) { repository.removePlayerPresence(oldMap) }
+                withTimeoutOrNull(4_000L) { repository.resetRoomIfEmpty(oldMap) }
             }
-            withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(mapId) }
+            val wasReset = withTimeoutOrNull(4_500L) {
+                repository.resetRoomIfEmpty(mapId).getOrNull()
+            } == true
+            if (!wasReset) {
+                withTimeoutOrNull(3_000L) { repository.ensureRoomInitialized(mapId) }
+            } else {
+                showMessage("Карта «${mapDef.name}» была пуста — сундуки и босс обновлены!")
+            }
             withTimeoutOrNull(2_500L) {
                 repository.postRoomEvent(
                     mapId,
@@ -1986,6 +2003,7 @@ class GameViewModel(
         val mapId = _selectedMapId.value
         cleanupScope.launch {
             repository.removePlayerPresence(mapId)
+            repository.resetRoomIfEmpty(mapId)
         }
     }
 

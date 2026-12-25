@@ -277,16 +277,20 @@ fun StoryScreen(
                     }
                 }
 
-                // Chapter timeline
+                // Chapter timeline with dedicated story maps
                 items(StoryCatalog.chapters, key = { it.index }) { chapter ->
+                    val chapterMap = GameCatalog.mapById(chapter.mapId)
+                    val chapterAccent = Color(chapterMap.accentColor)
+                    val isUnlocked = progress.chapterIndex >= chapter.index || isComplete
+                    val isCurrentChapter = progress.chapterIndex == chapter.index
                     Surface(
                         color = SlateSurface.copy(alpha = 0.90f),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(
-                                1.2.dp,
-                                if (progress.chapterIndex == chapter.index) AmberGold.copy(alpha = 0.78f)
+                                1.3.dp,
+                                if (isCurrentChapter) chapterAccent.copy(alpha = 0.88f)
                                 else SlateBorder.copy(alpha = 0.55f),
                                 RoundedCornerShape(10.dp)
                             )
@@ -303,15 +307,74 @@ fun StoryScreen(
                                 Text(
                                     text = chapter.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = if (progress.chapterIndex == chapter.index) AmberGold else Color.White,
+                                    color = if (isCurrentChapter) AmberGold else Color.White,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = chapter.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ElectricCyan
-                                )
+                                Surface(
+                                    color = chapterAccent.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.border(1.dp, chapterAccent.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                ) {
+                                    Text(
+                                        text = "КАРТА СЮЖЕТА",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = chapterAccent,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            // Dedicated map info banner
+                            Surface(
+                                color = VoidBg.copy(alpha = 0.68f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, chapterAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${chapterMap.name} • ${"★".repeat(chapterMap.difficulty)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = chapterAccent
+                                        )
+                                        Text(
+                                            text = "Босс: ${chapterMap.bossName} (${chapterMap.bossMaxHp} HP) • Сундуков: ${chapterMap.chestSpawns.size}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isUnlocked) {
+                                        OutlinedButton(
+                                            onClick = { onPlayChapterMap(chapter.mapId) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("story_chapter_map_button_${chapter.index}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Играть на карте ${chapterMap.name}",
+                                                tint = chapterAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "В БОЙ",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                                                color = chapterAccent
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             chapter.checkpoints.forEachIndexed { cpIdx, cp ->
