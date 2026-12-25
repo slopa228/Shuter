@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.LocalExtrasState
+import com.example.data.model.EconomyMath
 import com.example.data.model.ExtraCatalog
 import com.example.data.model.HeroClass
 import com.example.data.model.LeaderboardEntry
@@ -84,7 +85,11 @@ fun QuestsAndSocialScreen(
     onRefreshLeaderboard: () -> Unit,
     onSendGiftCoins: (recipientUid: String, amount: Int) -> Unit,
     onSendGiftMedkit: (recipientUid: String) -> Unit,
-    onClaimGift: (PlayerGift) -> Unit
+    onClaimGift: (PlayerGift) -> Unit,
+    medkitCount: Int = 0,
+    giftBusy: Boolean = false,
+    claimingQuestIds: Set<String> = emptySet(),
+    claimingGiftIds: Set<String> = emptySet()
 ) {
     BackHandler { onBack() }
     var tab by remember { mutableIntStateOf(0) }
@@ -197,14 +202,26 @@ fun QuestsAndSocialScreen(
                     1 -> {
                         item { Text("ЕЖЕДНЕВНЫЕ ЗАДАНИЯ", style = MaterialTheme.typography.labelLarge, color = AmberGold) }
                         items(ExtraCatalog.quests.filter { it.isDaily }) { q ->
-                            QuestCard(q, questProgress(q), q.id in extras.claimedQuestIds) { onClaimQuest(q) }
+                            QuestCard(
+                                q = q,
+                                progress = questProgress(q),
+                                claimed = q.id in extras.claimedQuestIds,
+                                claiming = q.id in claimingQuestIds,
+                                onClaim = { onClaimQuest(q) }
+                            )
                         }
                         item {
                             Spacer(modifier = Modifier.height(6.dp))
                             Text("ДОСТИЖЕНИЯ", style = MaterialTheme.typography.labelLarge, color = EpicViolet)
                         }
                         items(ExtraCatalog.quests.filter { !it.isDaily }) { q ->
-                            QuestCard(q, questProgress(q), q.id in extras.claimedQuestIds) { onClaimQuest(q) }
+                            QuestCard(
+                                q = q,
+                                progress = questProgress(q),
+                                claimed = q.id in extras.claimedQuestIds,
+                                claiming = q.id in claimingQuestIds,
+                                onClaim = { onClaimQuest(q) }
+                            )
                         }
                     }
 
@@ -269,21 +286,23 @@ fun QuestsAndSocialScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        val isClaiming = g.docId in claimingGiftIds
                                         Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = AmberGold)
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text("От: ${g.senderNick}", style = MaterialTheme.typography.titleMedium, color = Color.White)
                                             Text(
-                                                if (g.giftType == "COINS") "${g.amount} 🪙 монет" else "Аптечка ×${g.amount}",
+                                                if (g.giftType == "COINS") "${EconomyMath.formatCoinCount(g.amount)} 🪙 монет" else "Аптечка ×${g.amount}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = AmberGold
                                             )
                                         }
                                         Button(
                                             onClick = { onClaimGift(g) },
+                                            enabled = !isClaiming,
                                             colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
-                                            modifier = Modifier.height(48.dp)
+                                            modifier = Modifier.height(48.dp).testTag("gift_claim_${g.docId}")
                                         ) {
-                                            Text("ЗАБРАТЬ", style = MaterialTheme.typography.labelLarge)
+                                            Text(if (isClaiming) "ВЫДАЧА..." else "ЗАБРАТЬ", style = MaterialTheme.typography.labelLarge)
                                         }
                                     }
                                 }
@@ -318,19 +337,20 @@ fun QuestsAndSocialScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                             OutlinedButton(
                                                 onClick = { onSendGiftCoins(ally.userId, 50) },
-                                                enabled = profile.coins >= 50,
+                                                enabled = !giftBusy && profile.coins >= 50,
                                                 modifier = Modifier.weight(1f).height(48.dp)
-                                            ) { Text("50🪙", color = AmberGold) }
+                                            ) { Text("50🪙", color = if (!giftBusy && profile.coins >= 50) AmberGold else TextSecondary) }
                                             OutlinedButton(
                                                 onClick = { onSendGiftCoins(ally.userId, 200) },
-                                                enabled = profile.coins >= 200,
+                                                enabled = !giftBusy && profile.coins >= 200,
                                                 modifier = Modifier.weight(1f).height(48.dp)
-                                            ) { Text("200🪙", color = AmberGold) }
+                                            ) { Text("200🪙", color = if (!giftBusy && profile.coins >= 200) AmberGold else TextSecondary) }
                                             Button(
                                                 onClick = { onSendGiftMedkit(ally.userId) },
+                                                enabled = !giftBusy && medkitCount > 0,
                                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldHp, contentColor = VoidBg),
                                                 modifier = Modifier.weight(1f).height(48.dp)
-                                            ) { Text("+Аптечка", style = MaterialTheme.typography.labelLarge) }
+                                            ) { Text("+Аптечка ($medkitCount)", style = MaterialTheme.typography.labelLarge) }
                                         }
                                     }
                                 }
@@ -345,7 +365,7 @@ fun QuestsAndSocialScreen(
 }
 
 @Composable
-private fun QuestCard(q: QuestDef, progress: Int, claimed: Boolean, onClaim: () -> Unit) {
+private fun QuestCard(q: QuestDef, progress: Int, claimed: Boolean, claiming: Boolean, onClaim: () -> Unit) {
     val clamped = progress.coerceAtMost(q.target)
     val done = clamped >= q.target
     val border = when {
@@ -370,14 +390,26 @@ private fun QuestCard(q: QuestDef, progress: Int, claimed: Boolean, onClaim: () 
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Награда: +${q.rewardCoins}🪙  +${q.rewardXp} XP", style = MaterialTheme.typography.bodyMedium, color = AmberGold, modifier = Modifier.weight(1f))
+                Text(
+                    "Награда: +${EconomyMath.formatCoinCount(q.rewardCoins.toLong())}🪙  +${EconomyMath.formatCoinCount(q.rewardXp.toLong())} XP",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AmberGold,
+                    modifier = Modifier.weight(1f)
+                )
                 Button(
                     onClick = onClaim,
-                    enabled = done && !claimed,
+                    enabled = done && !claimed && !claiming,
                     colors = ButtonDefaults.buttonColors(containerColor = if (claimed) SlateRaised else AmberGold, contentColor = VoidBg),
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier.height(48.dp).testTag("quest_claim_${q.id}")
                 ) {
-                    Text(if (claimed) "ПОЛУЧЕНО" else "ЗАБРАТЬ", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        when {
+                            claimed -> "ПОЛУЧЕНО"
+                            claiming -> "ВЫДАЧА..."
+                            else -> "ЗАБРАТЬ"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }

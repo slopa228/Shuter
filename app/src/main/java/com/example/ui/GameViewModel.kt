@@ -9,6 +9,7 @@ import com.example.data.local.OfflineGameStore
 import com.example.data.local.PlayerExtrasStore
 import com.example.data.model.AdminAuditLog
 import com.example.data.model.CosmeticSlot
+import com.example.data.model.EconomyMath
 import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.HeroClass
@@ -167,6 +168,124 @@ class GameViewModel(
         _shopError.value = null
     }
 
+    private suspend fun formatEconomyError(raw: String): String =
+        if (raw.startsWith("UNAVAILABLE:")) {
+            NetworkDiagnostics.explainFirestoreFailure(appCtx, raw.removePrefix("UNAVAILABLE:"))
+        } else {
+            raw
+        }
+
+    private val pendingRewardLock = Any()
+    private var pendingRewardCoins = 0
+    private var pendingRewardXp = 0
+    private var pendingRewardKills = 0
+    private var pendingRewardBossKills = 0
+    private var pendingRewardChests = 0
+    private var rewardFlushJob: Job? = null
+    private val claimingQuestIds = ConcurrentHashMap.newKeySet<String>()
+    private val _claimingQuestIds = MutableStateFlow<Set<String>>(emptySet())
+    val claimingQuestIdsFlow: StateFlow<Set<String>> = _claimingQuestIds.asStateFlow()
+    private val claimingGiftIds = ConcurrentHashMap.newKeySet<String>()
+    private val _claimingGiftIds = MutableStateFlow<Set<String>>(emptySet())
+    val claimingGiftIdsFlow: StateFlow<Set<String>> = _claimingGiftIds.asStateFlow()
+    private val giftSendBusy = MutableStateFlow(false)
+    val giftBusy: StateFlow<Boolean> = giftSendBusy.asStateFlow()
+    private var pvpAwaitActiveReset = false
+    private var lastRewardedPvpKey: String? = null
+
+    private fun enqueueReward(
+        coins: Int,
+        xp: Int,
+        kills: Int = 0,
+        bossKills: Int = 0,
+        chests: Int = 0,
+        flushImmediately: Boolean = false
+    ) {
+        if (offlineStore != null) {
+            offlineStore.grantGameplayReward(coins, xp, kills, bossKills, chests)
+            return
+        }
+        synchronized(pendingRewardLock) {
+            pendingRewardCoins = (pendingRewardCoins.toLong() + coins.coerceAtLeast(0)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            pendingRewardXp = (pendingRewardXp.toLong() + xp.coerceAtLeast(0)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            pendingRewardKills += kills.coerceAtLeast(0)
+            pendingRewardBossKills += bossKills.coerceAtLeast(0)
+            pendingRewardChests += chests.coerceAtLeast(0)
+        }
+        if (flushImmediately) {
+            rewardFlushJob?.cancel()
+            viewModelScope.launch { flushPendingRewards() }
+        } else if (rewardFlushJob?.isActive != true) {
+            rewardFlushJob = viewModelScope.launch {
+                delay(800L)
+                flushPendingRewards()
+            }
+        }
+    }
+
+    private fun discardPendingRewards() {
+        rewardFlushJob?.cancel()
+        synchronized(pendingRewardLock) {
+            pendingRewardCoins = 0
+            pendingRewardXp = 0
+            pendingRewardKills = 0
+            pendingRewardBossKills = 0
+            pendingRewardChests = 0
+        }
+    }
+
+    private suspend fun flushPendingRewards(): Result<Unit> {
+        if (offlineStore != null) return Result.success(Unit)
+        val p = profileState.value ?: return Result.success(Unit)
+        val snapshot: IntArray
+        synchronized(pendingRewardLock) {
+            if (pendingRewardCoins == 0 && pendingRewardXp == 0 && pendingRewardKills == 0 &&
+                pendingRewardBossKills == 0 && pendingRewardChests == 0
+            ) {
+                return Result.success(Unit)
+            }
+            snapshot = intArrayOf(
+                pendingRewardCoins,
+                pendingRewardXp,
+                pendingRewardKills,
+                pendingRewardBossKills,
+                pendingRewardChests
+            )
+            pendingRewardCoins = 0
+            pendingRewardXp = 0
+            pendingRewardKills = 0
+            pendingRewardBossKills = 0
+            pendingRewardChests = 0
+        }
+        val res = repository.grantGameplayReward(
+            profile = p,
+            coinDelta = snapshot[0],
+            xpDelta = snapshot[1],
+            killsDelta = snapshot[2],
+            bossKillsDelta = snapshot[3],
+            chestsDelta = snapshot[4]
+        )
+        val err = res.exceptionOrNull()
+        if (err != null) {
+            val fsErr = generateSequence<Throwable>(err) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            val transient = fsErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                fsErr?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ||
+                fsErr?.code == FirebaseFirestoreException.Code.ABORTED
+            if (transient) {
+                synchronized(pendingRewardLock) {
+                    pendingRewardCoins = (pendingRewardCoins.toLong() + snapshot[0]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    pendingRewardXp = (pendingRewardXp.toLong() + snapshot[1]).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    pendingRewardKills += snapshot[2]
+                    pendingRewardBossKills += snapshot[3]
+                    pendingRewardChests += snapshot[4]
+                }
+            }
+        }
+        return res
+    }
+
     private val _cameraZoom = MutableStateFlow(0.95f)
     val cameraZoom: StateFlow<Float> = _cameraZoom.asStateFlow()
 
@@ -235,12 +354,7 @@ class GameViewModel(
         onMatchEnded = { won ->
             if (won) {
                 val reward = if (_pvpInBotMode.value) 50 else 200
-                if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(reward, 45)
-                } else {
-                    val p = profileState.value
-                    if (p != null) viewModelScope.launch { repository.grantGameplayReward(p, reward, 45) }
-                }
+                enqueueReward(reward, 45, flushImmediately = true)
                 showMessage("ПОБЕДА В ПвП! +${reward}🪙")
             } else {
                 showMessage("Поражение — попробуй реванш!")
@@ -382,27 +496,22 @@ class GameViewModel(
         GameCallbacks(
             onEnemyKilled = { coins, xp, _, _ ->
                 extrasStore.recordKill(1)
+                enqueueReward(coins, xp, kills = 1, flushImmediately = false)
                 if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(coins, xp, killsDelta = 1)
                     updateExplorationProgress()
-                    return@GameCallbacks
-                }
-                val p = profileState.value ?: return@GameCallbacks
-                viewModelScope.launch {
-                    repository.grantGameplayReward(p, coins, xp, killsDelta = 1)
-                    updateExplorationProgress()
+                } else if (profileState.value != null) {
+                    viewModelScope.launch { updateExplorationProgress() }
                 }
             },
             onBossKilled = { bossName, coins, xp, x, y ->
                 extrasStore.recordBossKill()
+                enqueueReward(coins, xp, bossKills = 1, flushImmediately = true)
                 if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(coins, xp, bossKillsDelta = 1)
                     showMessage("БОСС ПОВЕРЖЕН! +$coins монет")
                     return@GameCallbacks
                 }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
-                    repository.grantGameplayReward(p, coins, xp, bossKillsDelta = 1)
                     repository.syncBossState(_selectedMapId.value, x, y, 0, 3, "IDLE", false)
                     repository.syncLeaderboard(p.copy(bossKills = p.bossKills + 1), extrasState.value.bestWave)
                     repository.postRoomEvent(
@@ -414,8 +523,8 @@ class GameViewModel(
             },
             onChestOpened = { loot ->
                 extrasStore.recordChest()
+                enqueueReward(loot.coins, loot.xp, chests = 1, flushImmediately = true)
                 if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(loot.coins, loot.xp, chestsDelta = 1)
                     if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
                         offlineStore.addInventoryItem(
                             itemDefId = loot.itemDefId,
@@ -435,7 +544,6 @@ class GameViewModel(
                     if (!loot.chestId.startsWith("airdrop_")) {
                         repository.openRoomChest(_selectedMapId.value, loot.chestId)
                     }
-                    repository.grantGameplayReward(p, loot.coins, loot.xp, chestsDelta = 1)
                     if (loot.itemDefId != null && loot.itemName != null && loot.itemCategory != null && loot.itemRarity != null) {
                         repository.addInventoryItem(
                             itemDefId = loot.itemDefId,
@@ -464,25 +572,19 @@ class GameViewModel(
                 }
             },
             onMapWiped = { coins, xp, kills, bossKilled, bossName, bx, by ->
+                enqueueReward(
+                    coins = coins,
+                    xp = xp,
+                    kills = kills,
+                    bossKills = if (bossKilled) 1 else 0,
+                    flushImmediately = true
+                )
                 if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(
-                        coinDelta = coins,
-                        xpDelta = xp,
-                        killsDelta = kills,
-                        bossKillsDelta = if (bossKilled) 1 else 0
-                    )
                     showMessage("КАРТА ЗАЧИЩЕНА: $kills целей • +${coins}🪙")
                     return@GameCallbacks
                 }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
-                    repository.grantGameplayReward(
-                        p,
-                        coinDelta = coins,
-                        xpDelta = xp,
-                        killsDelta = kills,
-                        bossKillsDelta = if (bossKilled) 1 else 0
-                    )
                     if (bossKilled) {
                         repository.syncBossState(_selectedMapId.value, bx, by, 0, 3, "IDLE", false)
                         repository.postRoomEvent(
@@ -495,29 +597,20 @@ class GameViewModel(
             },
             onWaveCleared = { wave, coins, xp ->
                 extrasStore.recordWaveCleared(wave)
+                enqueueReward(coins, xp, flushImmediately = true)
                 if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(coins, xp)
                     showMessage("ВОЛНА $wave ПРОЙДЕНА! +${coins}🪙")
                     return@GameCallbacks
                 }
                 val p = profileState.value ?: return@GameCallbacks
                 viewModelScope.launch {
-                    repository.grantGameplayReward(p, coins, xp)
                     repository.syncLeaderboard(p, maxOf(extrasState.value.bestWave, wave))
                     showMessage("ВОЛНА $wave ПРОЙДЕНА! +${coins}🪙")
                 }
             },
             onBreakableCoins = { coins, xp ->
-                if (offlineStore != null) {
-                    offlineStore.grantGameplayReward(coins, xp)
-                    showMessage("СЕКРЕТНЫЙ ТАЙНИК! +${coins}🪙")
-                    return@GameCallbacks
-                }
-                val p = profileState.value ?: return@GameCallbacks
-                viewModelScope.launch {
-                    repository.grantGameplayReward(p, coins, xp)
-                    showMessage("СЕКРЕТНЫЙ ТАЙНИК! +${coins}🪙")
-                }
+                enqueueReward(coins, xp, flushImmediately = true)
+                showMessage("СЕКРЕТНЫЙ ТАЙНИК! +${coins}🪙")
             }
         )
     )
@@ -627,11 +720,15 @@ class GameViewModel(
             returnScreen = current
         }
         _currentScreen.value = screen
+        if (screen == AppScreen.SHOP) {
+            _shopError.value = null
+        }
         if (current == AppScreen.PLAY && screen != AppScreen.PLAY && !isOffline) {
             val leftMapId = _selectedMapId.value
             presenceJob?.cancel()
             bossSyncJob?.cancel()
             cleanupScope.launch {
+                flushPendingRewards()
                 repository.removePlayerPresence(leftMapId)
                 repository.resetRoomIfEmpty(leftMapId)
             }
@@ -721,6 +818,8 @@ class GameViewModel(
         _pvpInBotMode.value = false
         _activePvpRoomCode.value = code
         processedPvpHitIds.clear()
+        pvpAwaitActiveReset = false
+        lastRewardedPvpKey = null
         pvpEngine.startMatch(profile, host = isHost, botMode = false, goal = 5)
 
         pvpRoomJob?.cancel()
@@ -728,6 +827,12 @@ class GameViewModel(
             repository.observePvpRoom(code).collect { room ->
                 if (room == null) return@collect
                 _pvpRoomState.value = room
+                if (room.status == "ACTIVE" || (room.hostScore == 0L && room.guestScore == 0L)) {
+                    pvpAwaitActiveReset = false
+                }
+                if (EconomyMath.shouldIgnoreStalePvpFinish(pvpAwaitActiveReset, room.status, room.hostScore, room.guestScore)) {
+                    return@collect
+                }
                 pvpEngine.targetScore = room.targetScore.toInt().coerceAtLeast(1)
                 if (isHost) {
                     pvpEngine.localScore = room.hostScore.toInt()
@@ -741,9 +846,12 @@ class GameViewModel(
                     val won = pvpEngine.localScore >= pvpEngine.targetScore
                     pvpEngine.localWon = won
                     if (won) {
-                        val cur = profileState.value ?: profile
-                        repository.grantGameplayReward(cur, 200, 45)
-                        showMessage("ПОБЕДА В ПвП! +200🪙")
+                        val rewardKey = "${code}_${room.hostScore}_${room.guestScore}_${room.updatedAt?.seconds ?: 0L}"
+                        if (lastRewardedPvpKey != rewardKey) {
+                            lastRewardedPvpKey = rewardKey
+                            enqueueReward(200, 45, flushImmediately = true)
+                            showMessage("ПОБЕДА В ПвП! +200🪙")
+                        }
                     }
                 }
             }
@@ -822,9 +930,15 @@ class GameViewModel(
             return
         }
         val code = _activePvpRoomCode.value ?: return
+        pvpAwaitActiveReset = true
+        lastRewardedPvpKey = null
         pvpEngine.startMatch(p, host = pvpEngine.isHost, botMode = false, goal = 5)
         viewModelScope.launch {
-            repository.updatePvpScore(code, 0L, 0L, "ACTIVE")
+            val res = repository.updatePvpScore(code, 0L, 0L, "ACTIVE")
+            if (res.isFailure) {
+                pvpAwaitActiveReset = false
+                showMessage("Не удалось сбросить счёт матча для реванша")
+            }
         }
     }
 
@@ -1118,7 +1232,7 @@ class GameViewModel(
     }
 
     fun useQuickMedkit() {
-        val med = inventoryState.value.firstOrNull { it.itemDefId == "medkit_s" && it.quantity > 0 }
+        val med = inventoryState.value.filter { it.itemDefId == "medkit_s" && it.quantity > 0L }.maxByOrNull { it.quantity }
         if (med != null) {
             useConsumable(med)
         } else {
@@ -1157,7 +1271,9 @@ class GameViewModel(
         _shopBusy.value = true
         viewModelScope.launch {
             try {
-                val res = withTimeoutOrNull(15_000L) { onlineBlock(p) }
+                withTimeoutOrNull(5_000L) { flushPendingRewards() }
+                val latestProfile = profileState.value ?: p
+                val res = withTimeoutOrNull(15_000L) { onlineBlock(latestProfile) }
                 when {
                     res == null -> {
                         val msg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут покупки")
@@ -1171,11 +1287,7 @@ class GameViewModel(
                     }
                     else -> {
                         val rawMsg = res.exceptionOrNull()?.localizedMessage ?: fallbackError
-                        val msg = if (rawMsg.startsWith("UNAVAILABLE:")) {
-                            NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
-                        } else {
-                            rawMsg
-                        }
+                        val msg = formatEconomyError(rawMsg)
                         _shopError.value = msg
                         showMessage(msg)
                     }
@@ -1312,20 +1424,22 @@ class GameViewModel(
         performPurchase(
             successMsg = "Куплено: ${c.name}",
             fallbackError = "Ошибка покупки",
-            onAfterSuccess = { equipCosmetic(c.id) },
+            onAfterSuccess = { equipCosmetic(c.id, forceEquip = true) },
             offlineBlock = { offlineStore!!.buyShopItem(c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price) },
             onlineBlock = { p -> repository.buyShopItem(p, c.id, c.name, "COSMETIC", c.rarity.name, 0, 0, 0, c.price) }
         )
     }
 
-    fun equipCosmetic(cosmeticId: String) {
+    fun equipCosmetic(cosmeticId: String, forceEquip: Boolean = false) {
         val c = ExtraCatalog.cosmeticById(cosmeticId) ?: return
         when (c.slot) {
-            CosmeticSlot.WINGS -> extrasStore.setWings(if (extrasState.value.equippedWingsId == c.id) "" else c.id)
-            CosmeticSlot.AURA -> extrasStore.setAura(if (extrasState.value.equippedAuraId == c.id) "" else c.id)
-            CosmeticSlot.TRAIL -> extrasStore.setTrail(if (extrasState.value.equippedTrailId == c.id) "" else c.id)
+            CosmeticSlot.WINGS -> extrasStore.setWings(if (!forceEquip && extrasState.value.equippedWingsId == c.id) "" else c.id)
+            CosmeticSlot.AURA -> extrasStore.setAura(if (!forceEquip && extrasState.value.equippedAuraId == c.id) "" else c.id)
+            CosmeticSlot.TRAIL -> extrasStore.setTrail(if (!forceEquip && extrasState.value.equippedTrailId == c.id) "" else c.id)
         }
-        showMessage("Стиль обновлён: ${c.name}")
+        if (!forceEquip) {
+            showMessage("Стиль обновлён: ${c.name}")
+        }
     }
 
     fun questProgress(quest: QuestDef, profile: PlayerProfile): Int {
@@ -1346,15 +1460,42 @@ class GameViewModel(
         val ex = extrasState.value
         if (quest.id in ex.claimedQuestIds) return
         if (questProgress(quest, p) < quest.target) return
-        extrasStore.markQuestClaimed(quest.id)
+        if (!claimingQuestIds.add(quest.id)) return
+        _claimingQuestIds.value = claimingQuestIds.toSet()
         if (offlineStore != null) {
-            offlineStore.grantGameplayReward(quest.rewardCoins, quest.rewardXp)
-            showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+            try {
+                offlineStore.grantGameplayReward(quest.rewardCoins, quest.rewardXp)
+                extrasStore.markQuestClaimed(quest.id)
+                showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+            } finally {
+                claimingQuestIds.remove(quest.id)
+                _claimingQuestIds.value = claimingQuestIds.toSet()
+            }
             return
         }
         viewModelScope.launch {
-            repository.grantGameplayReward(p, quest.rewardCoins, quest.rewardXp)
-            showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+            try {
+                val res = withTimeoutOrNull(15_000L) {
+                    flushPendingRewards()
+                    repository.grantGameplayReward(p, quest.rewardCoins, quest.rewardXp)
+                }
+                when {
+                    res == null -> {
+                        showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут получения награды"))
+                    }
+                    res.isSuccess -> {
+                        extrasStore.markQuestClaimed(quest.id)
+                        showMessage("Награда получена: +${quest.rewardCoins}🪙 +${quest.rewardXp} XP!")
+                    }
+                    else -> {
+                        val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось забрать награду за квест"
+                        showMessage(formatEconomyError(rawMsg))
+                    }
+                }
+            } finally {
+                claimingQuestIds.remove(quest.id)
+                _claimingQuestIds.value = claimingQuestIds.toSet()
+            }
         }
     }
 
@@ -1397,11 +1538,21 @@ class GameViewModel(
             showMessage("Подарки доступны только онлайн")
             return
         }
+        if (giftSendBusy.value) return
         val p = profileState.value ?: return
+        giftSendBusy.value = true
         viewModelScope.launch {
-            val res = repository.sendGiftCoins(p, recipientUid, amount)
-            if (res.isSuccess) showMessage("Подарок отправлен: $amount🪙!")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Ошибка отправки")
+            try {
+                withTimeoutOrNull(4_000L) { flushPendingRewards() }
+                val res = withTimeoutOrNull(15_000L) { repository.sendGiftCoins(p, recipientUid, amount) }
+                when {
+                    res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут отправки подарка"))
+                    res.isSuccess -> showMessage("Подарок отправлен: $amount🪙!")
+                    else -> showMessage(formatEconomyError(res.exceptionOrNull()?.localizedMessage ?: "Ошибка отправки"))
+                }
+            } finally {
+                giftSendBusy.value = false
+            }
         }
     }
 
@@ -1410,25 +1561,46 @@ class GameViewModel(
             showMessage("Подарки доступны только онлайн")
             return
         }
+        if (giftSendBusy.value) return
         val p = profileState.value ?: return
-        val med = inventoryState.value.firstOrNull { it.itemDefId == "medkit_s" && it.quantity > 0L }
+        val med = inventoryState.value.filter { it.itemDefId == "medkit_s" && it.quantity > 0L }.maxByOrNull { it.quantity }
+        giftSendBusy.value = true
         viewModelScope.launch {
-            val res = repository.sendGiftMedkit(p, recipientUid, med)
-            if (res.isSuccess) showMessage("Аптечка отправлена другу!")
-            else showMessage(res.exceptionOrNull()?.localizedMessage ?: "Нет аптечек")
+            try {
+                val res = withTimeoutOrNull(15_000L) { repository.sendGiftMedkit(p, recipientUid, med) }
+                when {
+                    res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут отправки аптечки"))
+                    res.isSuccess -> showMessage("Аптечка отправлена другу!")
+                    else -> showMessage(formatEconomyError(res.exceptionOrNull()?.localizedMessage ?: "Нет аптечек"))
+                }
+            } finally {
+                giftSendBusy.value = false
+            }
         }
     }
 
     fun claimGift(gift: PlayerGift) {
         if (isOffline) return
         val p = profileState.value ?: return
+        if (!claimingGiftIds.add(gift.docId)) return
+        _claimingGiftIds.value = claimingGiftIds.toSet()
         viewModelScope.launch {
-            val res = repository.claimGift(p, gift)
-            if (res.isSuccess) {
-                showMessage(
-                    if (gift.giftType == "COINS") "Получен подарок: +${gift.amount}🪙 от ${gift.senderNick}!"
-                    else "Получена аптечка от ${gift.senderNick}!"
-                )
+            try {
+                withTimeoutOrNull(4_000L) { flushPendingRewards() }
+                val res = withTimeoutOrNull(15_000L) { repository.claimGift(p, gift) }
+                when {
+                    res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут получения подарка"))
+                    res.isSuccess -> {
+                        showMessage(
+                            if (gift.giftType == "COINS") "Получен подарок: +${EconomyMath.formatCoinCount(gift.amount)}🪙 от ${gift.senderNick}!"
+                            else "Получена аптечка от ${gift.senderNick}!"
+                        )
+                    }
+                    else -> showMessage(formatEconomyError(res.exceptionOrNull()?.localizedMessage ?: "Не удалось забрать подарок"))
+                }
+            } finally {
+                claimingGiftIds.remove(gift.docId)
+                _claimingGiftIds.value = claimingGiftIds.toSet()
             }
         }
     }
@@ -1461,7 +1633,7 @@ class GameViewModel(
                         _adminError.value = null
                         _adminLoading.value = false
                         val open = _inspectedPlayer.value
-                        if (open != null) {
+                        if (open != null && !_coinActionBusy.value) {
                             val match = livePlayers.firstOrNull {
                                 it.docId == open.profile.docId || it.userId == open.profile.userId
                             }
@@ -1712,9 +1884,9 @@ class GameViewModel(
                     if (isSelf) {
                         _pendingCoinsOverride.value = null
                     }
-                    val okMsg = "✓ $sign$actualDelta 🪙 • Подтверждено Firebase: $syncedCoins 🪙"
+                    val okMsg = "✓ $sign${EconomyMath.formatCoinCount(actualDelta)} 🪙 • Подтверждено Firebase: ${EconomyMath.formatCoinCount(syncedCoins)} 🪙"
                     _coinActionStatus.value = CoinActionStatus(true, okMsg)
-                    showMessage("Баланс ${target.nickname}: $syncedCoins 🪙")
+                    showMessage("Баланс ${target.nickname}: ${EconomyMath.formatCoinCount(syncedCoins)} 🪙")
                     // Refresh audit logs quietly in background
                     viewModelScope.launch {
                         val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
@@ -1724,11 +1896,7 @@ class GameViewModel(
                     }
                 } else {
                     val rawMsg = res.exceptionOrNull()?.localizedMessage ?: "Не удалось изменить баланс"
-                    val errMsg = if (rawMsg.startsWith("UNAVAILABLE:")) {
-                        NetworkDiagnostics.explainFirestoreFailure(appCtx, rawMsg.removePrefix("UNAVAILABLE:"))
-                    } else {
-                        rawMsg
-                    }
+                    val errMsg = formatEconomyError(rawMsg)
                     _coinActionStatus.value = CoinActionStatus(false, errMsg)
                     showMessage(errMsg)
                 }
@@ -1751,12 +1919,15 @@ class GameViewModel(
         _coinActionBusy.value = true
         _coinActionStatus.value = CoinActionStatus(
             isSuccess = true,
-            message = "Установка баланса в Firebase: $clamped 🪙...",
+            message = "Установка баланса в Firebase: ${EconomyMath.formatCoinCount(clamped)} 🪙...",
             isPending = true
         )
 
         viewModelScope.launch {
             try {
+                if (isSelf) {
+                    discardPendingRewards()
+                }
                 val res = withTimeoutOrNull(15_000L) {
                     repository.adminSetCoins(target.copy(docId = targetId), clamped, reason)
                 }
@@ -1775,11 +1946,12 @@ class GameViewModel(
                         if (it.docId == targetId || it.userId == targetId) it.copy(coins = syncedCoins) else it
                     }.sortedByDescending { it.coins }
                     if (isSelf) {
+                        discardPendingRewards()
                         _pendingCoinsOverride.value = null
                     }
-                    val okMsg = "✓ Баланс установлен в Firebase: $syncedCoins 🪙"
+                    val okMsg = "✓ Баланс установлен в Firebase: ${EconomyMath.formatCoinCount(syncedCoins)} 🪙"
                     _coinActionStatus.value = CoinActionStatus(true, okMsg)
-                    showMessage("Баланс ${target.nickname}: $syncedCoins 🪙")
+                    showMessage("Баланс ${target.nickname}: ${EconomyMath.formatCoinCount(syncedCoins)} 🪙")
                     viewModelScope.launch {
                         val lRes = withTimeoutOrNull(6_000L) { repository.adminFetchAuditLogs() }
                         if (lRes != null && lRes.isSuccess) {
@@ -2051,9 +2223,11 @@ class GameViewModel(
         isInForeground = false
         presenceJob?.cancel()
         bossSyncJob?.cancel()
+        rewardFlushJob?.cancel()
         if (isOffline) return
         val mapId = _selectedMapId.value
         cleanupScope.launch {
+            flushPendingRewards()
             repository.removePlayerPresence(mapId)
             repository.resetRoomIfEmpty(mapId)
         }

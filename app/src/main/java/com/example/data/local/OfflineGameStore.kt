@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.data.model.EconomyMath
+import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
 import com.example.data.model.PlayerProfile
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,15 +54,18 @@ class OfflineGameStore(context: Context) {
         chestsDelta: Int = 0
     ): PlayerProfile {
         val cur = _profile.value
-        val newXp = cur.xp + xpDelta.coerceAtLeast(0)
-        val newLevel = (1L + newXp / 200L).coerceAtMost(999L)
+        val newXp = (cur.xp.coerceIn(0L, com.example.data.model.EconomyMath.MAX_XP) + xpDelta.coerceAtLeast(0).toLong())
+            .coerceIn(0L, com.example.data.model.EconomyMath.MAX_XP)
+        val newLevel = (1L + newXp / 200L).coerceIn(1L, com.example.data.model.EconomyMath.MAX_LEVEL)
+        val nextCoins = (cur.coins.coerceIn(0L, com.example.data.model.EconomyMath.MAX_COINS) + coinDelta.coerceAtLeast(0).toLong())
+            .coerceIn(0L, com.example.data.model.EconomyMath.MAX_COINS)
         val updated = cur.copy(
-            coins = (cur.coins + coinDelta.coerceIn(0, 50_000)).coerceAtLeast(0L),
+            coins = nextCoins,
             xp = newXp,
             level = newLevel,
-            totalKills = cur.totalKills + killsDelta.coerceAtLeast(0),
-            bossKills = cur.bossKills + bossKillsDelta.coerceAtLeast(0),
-            chestsOpened = cur.chestsOpened + chestsDelta.coerceAtLeast(0)
+            totalKills = cur.totalKills.coerceAtLeast(0L) + killsDelta.coerceAtLeast(0),
+            bossKills = cur.bossKills.coerceAtLeast(0L) + bossKillsDelta.coerceAtLeast(0),
+            chestsOpened = cur.chestsOpened.coerceAtLeast(0L) + chestsDelta.coerceAtLeast(0)
         )
         persistProfile(updated)
         return updated
@@ -80,7 +85,10 @@ class OfflineGameStore(context: Context) {
         val existingIdx = current.indexOfFirst { it.itemDefId == itemDefId && category == "CONSUMABLE" }
         if (existingIdx >= 0) {
             val old = current[existingIdx]
-            current[existingIdx] = old.copy(quantity = old.quantity + quantityDelta)
+            current[existingIdx] = old.copy(
+                quantity = (old.quantity.coerceAtLeast(0L) + quantityDelta.coerceAtLeast(1L))
+                    .coerceAtMost(com.example.data.model.EconomyMath.MAX_ITEM_QTY)
+            )
         } else if (category != "CONSUMABLE" && current.any { it.itemDefId == itemDefId }) {
             return
         } else {
@@ -92,10 +100,10 @@ class OfflineGameStore(context: Context) {
                     name = name,
                     category = category,
                     rarity = rarity,
-                    damage = damage.toLong(),
-                    defense = defense.toLong(),
-                    bonusHp = bonusHp.toLong(),
-                    quantity = quantityDelta,
+                    damage = damage.coerceIn(0, 500).toLong(),
+                    defense = defense.coerceIn(0, 200).toLong(),
+                    bonusHp = bonusHp.coerceIn(0, 500).toLong(),
+                    quantity = quantityDelta.coerceIn(1L, com.example.data.model.EconomyMath.MAX_ITEM_QTY),
                     equipped = false
                 )
             )
@@ -114,25 +122,40 @@ class OfflineGameStore(context: Context) {
         price: Int
     ): Result<Unit> {
         val cur = _profile.value
-        if (cur.coins < price) {
-            return Result.failure(IllegalStateException("Не хватает монет"))
+        val balRes = com.example.data.model.EconomyMath.computePurchaseBalance(cur.coins, price.toLong())
+        if (balRes.isFailure) {
+            return Result.failure(balRes.exceptionOrNull() ?: IllegalStateException("Не хватает монет"))
+        }
+        val existingConsumable = _inventory.value.firstOrNull { it.itemDefId == itemDefId && category == "CONSUMABLE" }
+        if (existingConsumable != null && existingConsumable.quantity >= com.example.data.model.EconomyMath.MAX_ITEM_QTY) {
+            return Result.failure(IllegalStateException("Максимум ${com.example.data.model.EconomyMath.MAX_ITEM_QTY} шт. этого предмета."))
         }
         if (category != "CONSUMABLE" && _inventory.value.any { it.itemDefId == itemDefId }) {
             return Result.failure(IllegalStateException("Уже куплено"))
         }
-        persistProfile(cur.copy(coins = cur.coins - price))
+        persistProfile(cur.copy(coins = balRes.getOrThrow()))
         addInventoryItem(itemDefId, name, category, rarity, damage, defense, bonusHp, 1L)
         return Result.success(Unit)
     }
 
     fun buyUpgrade(statKey: String, cost: Int): Result<Unit> {
         val cur = _profile.value
-        if (cur.coins < cost) return Result.failure(IllegalStateException("Не хватает монет"))
+        val currentTier = when (statKey) {
+            "hpUpgrade" -> cur.hpUpgrade
+            "damageUpgrade" -> cur.damageUpgrade
+            "defenseUpgrade" -> cur.defenseUpgrade
+            "speedUpgrade" -> cur.speedUpgrade
+            else -> return Result.failure(IllegalArgumentException("Неизвестное улучшение"))
+        }
+        val upg = com.example.data.model.EconomyMath.computeUpgradeResult(cur.coins, currentTier, cost.toLong())
+        if (upg.errorMessage != null) {
+            return Result.failure(IllegalStateException(upg.errorMessage))
+        }
         val updated = when (statKey) {
-            "hpUpgrade" -> if (cur.hpUpgrade >= 10) return Result.failure(IllegalStateException("Максимум")) else cur.copy(hpUpgrade = cur.hpUpgrade + 1L, coins = cur.coins - cost)
-            "damageUpgrade" -> if (cur.damageUpgrade >= 10) return Result.failure(IllegalStateException("Максимум")) else cur.copy(damageUpgrade = cur.damageUpgrade + 1L, coins = cur.coins - cost)
-            "defenseUpgrade" -> if (cur.defenseUpgrade >= 10) return Result.failure(IllegalStateException("Максимум")) else cur.copy(defenseUpgrade = cur.defenseUpgrade + 1L, coins = cur.coins - cost)
-            "speedUpgrade" -> if (cur.speedUpgrade >= 10) return Result.failure(IllegalStateException("Максимум")) else cur.copy(speedUpgrade = cur.speedUpgrade + 1L, coins = cur.coins - cost)
+            "hpUpgrade" -> cur.copy(hpUpgrade = upg.nextTier.toLong(), coins = upg.nextCoins)
+            "damageUpgrade" -> cur.copy(damageUpgrade = upg.nextTier.toLong(), coins = upg.nextCoins)
+            "defenseUpgrade" -> cur.copy(defenseUpgrade = upg.nextTier.toLong(), coins = upg.nextCoins)
+            "speedUpgrade" -> cur.copy(speedUpgrade = upg.nextTier.toLong(), coins = upg.nextCoins)
             else -> return Result.failure(IllegalArgumentException("Неизвестное улучшение"))
         }
         persistProfile(updated)
@@ -195,23 +218,23 @@ class OfflineGameStore(context: Context) {
         }
         return PlayerProfile(
             userId = OFFLINE_USER_ID,
-            nickname = prefs.getString("nickname", "Боец") ?: "Боец",
+            nickname = (prefs.getString("nickname", "Боец") ?: "Боец").trim().take(20).ifBlank { "Боец" },
             skinColor = prefs.getString("skinColor", "#F1C27D") ?: "#F1C27D",
-            hairStyle = prefs.getInt("hairStyle", 0),
+            hairStyle = prefs.getInt("hairStyle", 0).coerceIn(0, 5),
             hairColor = prefs.getString("hairColor", "#1F2937") ?: "#1F2937",
             outfitColor = prefs.getString("outfitColor", "#00E5FF") ?: "#00E5FF",
-            coins = prefs.getLong("coins", 350L),
-            level = prefs.getLong("level", 1L),
-            xp = prefs.getLong("xp", 0L),
-            hpUpgrade = prefs.getLong("hpUpgrade", 0L),
-            speedUpgrade = prefs.getLong("speedUpgrade", 0L),
-            damageUpgrade = prefs.getLong("damageUpgrade", 0L),
-            defenseUpgrade = prefs.getLong("defenseUpgrade", 0L),
+            coins = prefs.getLong("coins", 350L).coerceIn(0L, EconomyMath.MAX_COINS),
+            level = prefs.getLong("level", 1L).coerceIn(1L, EconomyMath.MAX_LEVEL),
+            xp = prefs.getLong("xp", 0L).coerceIn(0L, EconomyMath.MAX_XP),
+            hpUpgrade = prefs.getLong("hpUpgrade", 0L).coerceIn(0L, EconomyMath.MAX_UPGRADE_TIER.toLong()),
+            speedUpgrade = prefs.getLong("speedUpgrade", 0L).coerceIn(0L, EconomyMath.MAX_UPGRADE_TIER.toLong()),
+            damageUpgrade = prefs.getLong("damageUpgrade", 0L).coerceIn(0L, EconomyMath.MAX_UPGRADE_TIER.toLong()),
+            defenseUpgrade = prefs.getLong("defenseUpgrade", 0L).coerceIn(0L, EconomyMath.MAX_UPGRADE_TIER.toLong()),
             equippedWeaponId = prefs.getString("equippedWeaponId", "rusty_pistol") ?: "rusty_pistol",
             equippedArmorId = prefs.getString("equippedArmorId", "") ?: "",
-            totalKills = prefs.getLong("totalKills", 0L),
-            bossKills = prefs.getLong("bossKills", 0L),
-            chestsOpened = prefs.getLong("chestsOpened", 0L)
+            totalKills = prefs.getLong("totalKills", 0L).coerceAtLeast(0L),
+            bossKills = prefs.getLong("bossKills", 0L).coerceAtLeast(0L),
+            chestsOpened = prefs.getLong("chestsOpened", 0L).coerceAtLeast(0L)
         )
     }
 
@@ -242,26 +265,28 @@ class OfflineGameStore(context: Context) {
     private fun loadInventory(): List<InventoryItem> {
         val raw = prefs.getString(KEY_INVENTORY, null)
         if (raw.isNullOrBlank()) {
+            val starterWeapon = GameCatalog.weaponById("rusty_pistol")
+            val starterMedkit = GameCatalog.consumableById("medkit_s")
             val starter = listOf(
                 InventoryItem(
                     docId = "off_rusty_pistol",
                     userId = OFFLINE_USER_ID,
-                    itemDefId = "rusty_pistol",
-                    name = "Старый пистолет",
+                    itemDefId = starterWeapon.id,
+                    name = starterWeapon.name,
                     category = "WEAPON",
-                    rarity = "COMMON",
-                    damage = 24L,
+                    rarity = starterWeapon.rarity.name,
+                    damage = starterWeapon.damage.toLong(),
                     quantity = 1L,
                     equipped = true
                 ),
                 InventoryItem(
                     docId = "off_medkit_s",
                     userId = OFFLINE_USER_ID,
-                    itemDefId = "medkit_s",
-                    name = "Аптечка",
+                    itemDefId = starterMedkit?.id ?: "medkit_s",
+                    name = starterMedkit?.name ?: "Аптечка и бинты",
                     category = "CONSUMABLE",
-                    rarity = "COMMON",
-                    bonusHp = 45L,
+                    rarity = starterMedkit?.rarity?.name ?: "COMMON",
+                    bonusHp = (starterMedkit?.healHp ?: 60).toLong(),
                     quantity = 3L,
                     equipped = false
                 )

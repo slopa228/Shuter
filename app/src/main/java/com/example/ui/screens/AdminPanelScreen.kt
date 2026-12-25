@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AdminAuditLog
+import com.example.data.model.EconomyMath
 import com.example.data.model.PlayerProfile
 import com.example.ui.AdminPlayerDetails
 import com.example.ui.CoinActionStatus
@@ -663,7 +664,24 @@ fun AdminPanelScreen(
                 ) {
                     Text("UID: ${target.userId}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     Text("Email: ${inspected.privateInfo?.email ?: "Скрыт"}", style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
-                    Text("Баланс: ${formatCoins(target.coins)} / 1 000 000 000 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+                    Text("Баланс: ${formatCoins(target.coins)} / ${formatCoins(EconomyMath.MAX_COINS)} 🪙", style = MaterialTheme.typography.titleMedium, color = AmberGold)
+                    if (target.coins > EconomyMath.MAX_COINS) {
+                        Surface(
+                            color = DangerCrimson.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, DangerCrimson, RoundedCornerShape(6.dp))
+                                .testTag("admin_over_cap_warning")
+                        ) {
+                            Text(
+                                text = "⚠ Превышен лимит 1 000 000 000 🪙 — покупки заблокированы базой. Нажмите «ПОСТАВИТЬ» или «СБРОСИТЬ ДО 0».",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
                     Text("Сундуки: ${target.chestsOpened} • Предметов: ${inspected.inventory.size}", style = MaterialTheme.typography.bodyMedium, color = Color.White)
                     Text("Улучшения: HP ${target.hpUpgrade} / Урон ${target.damageUpgrade} / Защ ${target.defenseUpgrade} / Скор ${target.speedUpgrade}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
 
@@ -831,13 +849,7 @@ private fun AdminStatBox(label: String, value: String, accent: Color, modifier: 
     }
 }
 
-private fun formatCoins(value: Long): String {
-    val s = value.toString()
-    val neg = s.startsWith("-")
-    val digits = if (neg) s.substring(1) else s
-    val grouped = digits.reversed().chunked(3).joinToString(" ").reversed()
-    return if (neg) "-$grouped" else grouped
-}
+private fun formatCoins(value: Long): String = EconomyMath.formatCoinCount(value)
 
 @Composable
 private fun OwnerToggleCard(

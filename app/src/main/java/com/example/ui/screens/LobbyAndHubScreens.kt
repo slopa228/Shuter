@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.local.LocalExtrasState
+import com.example.data.model.EconomyMath
 import com.example.data.model.ExtraCatalog
 import com.example.data.model.GameCatalog
 import com.example.data.model.InventoryItem
@@ -87,7 +88,7 @@ private fun HubTopBar(title: String, coins: Long, onBack: () -> Unit, trailing: 
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.border(1.dp, AmberGold.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
         ) {
-            Text("$coins 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            Text("${EconomyMath.formatCoinCount(coins)} 🪙", style = MaterialTheme.typography.labelLarge, color = AmberGold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
         }
         if (trailing != null) {
             Spacer(modifier = Modifier.width(6.dp))
@@ -425,6 +426,7 @@ fun ShopScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                         .border(1.dp, DangerCrimson.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                        .testTag("shop_error_banner")
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
@@ -461,11 +463,13 @@ fun ShopScreen(
                                 "Урон ${w.damage}×${w.pellets}  •  Выстрел ${w.fireCooldownSec}с  •  Маг ${w.magSize}"
                             },
                             price = w.price,
+                            userCoins = profile.coins,
                             rarityColor = if (w.oneShot) DangerCrimson else w.rarity.color,
                             canAfford = profile.coins >= w.price,
                             alreadyOwned = owned,
                             busy = shopBusy,
                             weaponId = w.id,
+                            buyTestTag = "shop_buy_${w.id}",
                             onBuy = { onBuyWeapon(w.id) }
                         )
                     }
@@ -480,11 +484,13 @@ fun ShopScreen(
                             subtitle = a.description,
                             statText = "Защита ${a.defense}  •  +${a.bonusHp} HP  •  +${a.shieldPoints} щит",
                             price = a.price,
+                            userCoins = profile.coins,
                             rarityColor = a.rarity.color,
                             canAfford = profile.coins >= a.price,
                             alreadyOwned = owned,
                             busy = shopBusy,
                             armorColorHex = a.colorHex,
+                            buyTestTag = "shop_buy_${a.id}",
                             onBuy = { onBuyArmor(a.id) }
                         )
                     }
@@ -501,11 +507,13 @@ fun ShopScreen(
                                 if (c.healArmor > 0) append("+${c.healArmor} Щит")
                             },
                             price = c.price,
+                            userCoins = profile.coins,
                             rarityColor = c.rarity.color,
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = false,
                             busy = shopBusy,
                             consumableId = c.id,
+                            buyTestTag = "shop_buy_${c.id}",
                             onBuy = { onBuyConsumable(c.id) }
                         )
                     }
@@ -519,10 +527,12 @@ fun ShopScreen(
                             subtitle = d.description,
                             statText = "Урон ${d.damage}  •  +${d.coinBonusPct}% монет  •  Выстрел ${d.fireCooldownSec}с",
                             price = d.price,
+                            userCoins = profile.coins,
                             rarityColor = d.rarity.color,
                             canAfford = profile.coins >= d.price,
                             alreadyOwned = owned,
                             busy = shopBusy,
+                            buyTestTag = "shop_buy_${d.id}",
                             onBuy = { onBuyDrone(d.id) }
                         )
                     }
@@ -536,10 +546,12 @@ fun ShopScreen(
                             subtitle = c.description,
                             statText = "${c.slot.labelRu}  •  ${c.rarity.labelRu}",
                             price = c.price,
+                            userCoins = profile.coins,
                             rarityColor = c.rarity.color,
                             canAfford = profile.coins >= c.price,
                             alreadyOwned = owned,
                             busy = shopBusy,
+                            buyTestTag = "shop_buy_${c.id}",
                             onBuy = { onBuyCosmetic(c.id) }
                         )
                     }
@@ -576,13 +588,15 @@ fun ShopScreen(
                                     onClick = { onUpgrade(key, label) },
                                     enabled = !maxed && profile.coins >= cost && !shopBusy,
                                     colors = ButtonDefaults.buttonColors(containerColor = AmberGold, contentColor = VoidBg),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("shop_upgrade_$key")
                                 ) {
+                                    val missing = (cost.toLong() - profile.coins).coerceAtLeast(0L)
                                     Text(
                                         when {
                                             maxed -> "МАКСИМУМ"
                                             shopBusy -> "ПОКУПКА..."
-                                            else -> "УЛУЧШИТЬ ЗА $cost 🪙"
+                                            profile.coins < cost -> "НЕ ХВАТАЕТ ${EconomyMath.formatCoinCount(missing)} 🪙"
+                                            else -> "УЛУЧШИТЬ ЗА ${EconomyMath.formatCoinCount(cost.toLong())} 🪙"
                                         },
                                         style = MaterialTheme.typography.labelLarge
                                     )
@@ -604,6 +618,7 @@ private fun ShopItemCard(
     subtitle: String,
     statText: String,
     price: Int,
+    userCoins: Long,
     rarityColor: Color,
     canAfford: Boolean,
     alreadyOwned: Boolean,
@@ -611,6 +626,7 @@ private fun ShopItemCard(
     weaponId: String? = null,
     armorColorHex: String? = null,
     consumableId: String? = null,
+    buyTestTag: String? = null,
     onBuy: () -> Unit
 ) {
     Surface(
@@ -663,13 +679,18 @@ private fun ShopItemCard(
                 enabled = !alreadyOwned && canAfford && !busy,
                 shape = RoundedCornerShape(4.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = if (alreadyOwned) SlateRaised else AmberGold, contentColor = VoidBg),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .then(if (buyTestTag != null) Modifier.testTag(buyTestTag) else Modifier)
             ) {
-                val formattedPrice = price.toString().reversed().chunked(3).joinToString(" ").reversed()
+                val formattedPrice = EconomyMath.formatCoinCount(price.toLong())
+                val missing = (price.toLong() - userCoins).coerceAtLeast(0L)
                 Text(
                     when {
                         alreadyOwned -> "УЖЕ В ИНВЕНТАРЕ"
                         busy -> "ПОКУПКА..."
+                        !canAfford -> "НЕ ХВАТАЕТ ${EconomyMath.formatCoinCount(missing)} 🪙"
                         else -> "КУПИТЬ ЗА $formattedPrice 🪙"
                     },
                     style = MaterialTheme.typography.labelLarge

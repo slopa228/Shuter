@@ -193,6 +193,9 @@ private fun AuthenticatedGameHost(
     val coinActionStatus by viewModel.coinActionStatus.collectAsStateWithLifecycle()
     val shopBusy by viewModel.shopBusy.collectAsStateWithLifecycle()
     val shopError by viewModel.shopError.collectAsStateWithLifecycle()
+    val giftBusy by viewModel.giftBusy.collectAsStateWithLifecycle()
+    val claimingQuestIds by viewModel.claimingQuestIdsFlow.collectAsStateWithLifecycle()
+    val claimingGiftIds by viewModel.claimingGiftIdsFlow.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
     val pvpRoomCode by viewModel.activePvpRoomCode.collectAsStateWithLifecycle()
     val pvpRoom by viewModel.pvpRoomState.collectAsStateWithLifecycle()
@@ -331,7 +334,11 @@ private fun AuthenticatedGameHost(
                     onRefreshLeaderboard = { viewModel.refreshLeaderboard() },
                     onSendGiftCoins = { uid, amt -> viewModel.sendGiftCoins(uid, amt) },
                     onSendGiftMedkit = { uid -> viewModel.sendGiftMedkit(uid) },
-                    onClaimGift = { viewModel.claimGift(it) }
+                    onClaimGift = { viewModel.claimGift(it) },
+                    medkitCount = medkitCount,
+                    giftBusy = giftBusy,
+                    claimingQuestIds = claimingQuestIds,
+                    claimingGiftIds = claimingGiftIds
                 )
                 AppScreen.ADMIN -> AdminPanelScreen(
                     isAdmin = isAdmin,
