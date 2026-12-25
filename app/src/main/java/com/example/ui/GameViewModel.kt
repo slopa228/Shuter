@@ -1273,7 +1273,7 @@ class GameViewModel(
             try {
                 withTimeoutOrNull(5_000L) { flushPendingRewards() }
                 val latestProfile = profileState.value ?: p
-                val res = withTimeoutOrNull(15_000L) { onlineBlock(latestProfile) }
+                val res = withTimeoutOrNull(25_000L) { onlineBlock(latestProfile) }
                 when {
                     res == null -> {
                         val msg = NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут покупки")
@@ -1475,7 +1475,7 @@ class GameViewModel(
         }
         viewModelScope.launch {
             try {
-                val res = withTimeoutOrNull(15_000L) {
+                val res = withTimeoutOrNull(25_000L) {
                     flushPendingRewards()
                     repository.grantGameplayReward(p, quest.rewardCoins, quest.rewardXp)
                 }
@@ -1544,7 +1544,7 @@ class GameViewModel(
         viewModelScope.launch {
             try {
                 withTimeoutOrNull(4_000L) { flushPendingRewards() }
-                val res = withTimeoutOrNull(15_000L) { repository.sendGiftCoins(p, recipientUid, amount) }
+                val res = withTimeoutOrNull(25_000L) { repository.sendGiftCoins(p, recipientUid, amount) }
                 when {
                     res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут отправки подарка"))
                     res.isSuccess -> showMessage("Подарок отправлен: $amount🪙!")
@@ -1567,7 +1567,7 @@ class GameViewModel(
         giftSendBusy.value = true
         viewModelScope.launch {
             try {
-                val res = withTimeoutOrNull(15_000L) { repository.sendGiftMedkit(p, recipientUid, med) }
+                val res = withTimeoutOrNull(25_000L) { repository.sendGiftMedkit(p, recipientUid, med) }
                 when {
                     res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут отправки аптечки"))
                     res.isSuccess -> showMessage("Аптечка отправлена другу!")
@@ -1587,7 +1587,7 @@ class GameViewModel(
         viewModelScope.launch {
             try {
                 withTimeoutOrNull(4_000L) { flushPendingRewards() }
-                val res = withTimeoutOrNull(15_000L) { repository.claimGift(p, gift) }
+                val res = withTimeoutOrNull(25_000L) { repository.claimGift(p, gift) }
                 when {
                     res == null -> showMessage(NetworkDiagnostics.explainFirestoreFailure(appCtx, "таймаут получения подарка"))
                     res.isSuccess -> {

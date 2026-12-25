@@ -70,8 +70,7 @@ class GameRepository(private val db: FirebaseFirestore) {
                     }
                     block()
                 }
-                FirebaseFirestoreException.Code.UNAVAILABLE,
-                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> {
+                FirebaseFirestoreException.Code.UNAVAILABLE -> {
                     ensureNetworkEnabled()
                     block()
                 }
@@ -552,23 +551,18 @@ class GameRepository(private val db: FirebaseFirestore) {
         }
         val safeRarity = if (rarity in EconomyMath.ALLOWED_RARITIES) rarity else "COMMON"
         return try {
-            ensureNetworkEnabled()
             val playerRef = db.collection("players").document(uid)
             val invCol = playerRef.collection("inventory")
             val deterministicRef = invCol.document(EconomyMath.inventoryDocId(category, itemDefId))
 
-            val existingSnap = withFirestoreRetry {
-                try {
-                    invCol.whereEqualTo("itemDefId", itemDefId).get(Source.SERVER).await()
-                } catch (e: FirebaseFirestoreException) {
-                    if (e.code == FirebaseFirestoreException.Code.UNAVAILABLE) {
-                        invCol.whereEqualTo("itemDefId", itemDefId).get(Source.DEFAULT).await()
-                    } else {
-                        throw e
-                    }
-                }
+            val legacyRef = try {
+                invCol.whereEqualTo("itemDefId", itemDefId).limit(1).get(Source.CACHE).await()
+                    .documents.firstOrNull()?.reference
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
-            val legacyRef = existingSnap.documents.firstOrNull()?.reference
             if (category != "CONSUMABLE" && legacyRef != null) {
                 return Result.failure(IllegalStateException("Предмет уже есть в инвентаре"))
             }
@@ -658,7 +652,6 @@ class GameRepository(private val db: FirebaseFirestore) {
             return Result.failure(IllegalArgumentException("Неизвестный параметр"))
         }
         return try {
-            ensureNetworkEnabled()
             val playerRef = db.collection("players").document(uid)
             withFirestoreRetry {
                 db.runTransaction { tx ->
@@ -730,7 +723,6 @@ class GameRepository(private val db: FirebaseFirestore) {
         val chunks = EconomyMath.chunkCoinDelta(safeCoinDelta)
         return rewardTxMutex.withLock {
             try {
-                ensureNetworkEnabled()
                 val playerRef = db.collection("players").document(uid)
                 chunks.forEachIndexed { idx, coinChunk ->
                     val isFirst = idx == 0
@@ -1951,15 +1943,19 @@ class GameRepository(private val db: FirebaseFirestore) {
         if (gift.claimed) return Result.success(Unit)
         return rewardTxMutex.withLock {
             try {
-                ensureNetworkEnabled()
                 val giftRef = db.collection("gifts").document(gift.docId)
                 val playerRef = db.collection("players").document(uid)
                 val invCol = playerRef.collection("inventory")
 
                 val existingMedkitRef = if (gift.giftType != "COINS") {
-                    withFirestoreRetry {
-                        invCol.whereEqualTo("itemDefId", "medkit_s").limit(1).get(Source.SERVER).await()
-                    }.documents.firstOrNull()?.reference
+                    try {
+                        invCol.whereEqualTo("itemDefId", "medkit_s").limit(1).get(Source.CACHE).await()
+                            .documents.firstOrNull()?.reference
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else {
                     null
                 }

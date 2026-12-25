@@ -404,10 +404,10 @@ fun ShopScreen(
             HubTopBar("МАГАЗИН", profile.coins, onBack)
 
             TabRow(selectedTabIndex = tab, containerColor = SlateSurface, contentColor = AmberGold) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Оружие") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Дроны") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Стиль") })
-                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Прокачка") })
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Оружие", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Дроны", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Стиль", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) })
+                Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Апы", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge) })
             }
 
             if (shopBusy) {
