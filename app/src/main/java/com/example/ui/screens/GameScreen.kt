@@ -104,6 +104,7 @@ import com.example.ui.components.drawMapWorldLayer
 import com.example.ui.components.drawMinimapOverlay
 import com.example.ui.components.drawPixelChest
 import com.example.ui.components.drawRemotePlayer
+import com.example.game.DeadReckoning
 import com.example.ui.components.drawShockwaveRing
 import com.example.ui.components.drawTeleporterPad
 import com.example.ui.components.drawTopDownPlayer
@@ -138,7 +139,8 @@ private class RemotePlayerSmoothState(
     var moveHoldTimer: Float = 0f,
     var muzzleFlash: Float = 0f,
     var shooting: Boolean = false,
-    var alive: Boolean = true
+    var alive: Boolean = true,
+    val motion: DeadReckoning = DeadReckoning().apply { onSnapshot(targetX, targetY) }
 )
 
 private fun lerpAngleRad(current: Float, target: Float, alpha: Float): Float {
@@ -295,6 +297,7 @@ fun GameScreen(
             val ty = rp.y.toFloat()
             val ta = rp.aimAngle.toFloat()
             val existing = remoteSmoothStates[rp.userId]
+            existing?.motion?.onSnapshot(tx, ty)
             if (existing == null) {
                 remoteSmoothStates[rp.userId] = RemotePlayerSmoothState(
                     x = tx,
@@ -357,6 +360,8 @@ fun GameScreen(
                     for (st in remoteSmoothStates.values) {
                         val prevX = st.x
                         val prevY = st.y
+                        st.targetX = st.motion.predictX()
+                        st.targetY = st.motion.predictY()
                         st.x += (st.targetX - st.x) * posAlpha
                         st.y += (st.targetY - st.y) * posAlpha
                         st.aimAngle = lerpAngleRad(st.aimAngle, st.targetAimAngle, aimAlpha)

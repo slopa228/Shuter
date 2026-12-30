@@ -336,17 +336,13 @@ fun DrawScope.drawTopDownPlayer(
             dstSize = IntSize(10, 18),
             filterQuality = FilterQuality.None
         )
-        // Shoulders & survivor jacket / equipped armor texture overlay
-        drawRoundRect(Color(0xFF0D0F10), Offset(x - 12f, y - 14f + bob * 0.3f), Size(22f, 28f), CornerRadius(5f))
-        drawRoundRect(torsoColor, Offset(x - 10f, y - 12f + bob * 0.3f), Size(18f, 24f), CornerRadius(4f))
-        if (hitFlash <= 0f) {
-            drawImage(
-                image = EntityTextures.heroVestOverlay,
-                dstOffset = IntOffset((x - 10f).roundToInt(), (y - 12f + bob * 0.3f).roundToInt()),
-                dstSize = IntSize(18, 24),
-                filterQuality = FilterQuality.None
-            )
-        }
+        // Shaded pixel-art torso in outfit or armor color
+        drawImage(
+            image = HeroTextures.torso(torsoColor),
+            dstOffset = IntOffset((x - 12f).roundToInt(), (y - 14f + bob * 0.3f).roundToInt()),
+            dstSize = IntSize(22, 28),
+            filterQuality = FilterQuality.None
+        )
 
         // Textured pixel-art weapon sprite in hand!
         val barrelLen = when (weapon.id) {
@@ -393,22 +389,13 @@ fun DrawScope.drawTopDownPlayer(
             drawCircle(Color(0xFFFFB74D).copy(alpha = 0.72f), radius = 18f, center = Offset(x + barrelLen + 9f, y + 7.5f))
         }
 
-        // Head
-        drawCircle(Color(0xFF0D0F10), radius = 11.5f, center = Offset(x, y + bob * 0.25f))
-        drawCircle(skin, radius = 9.8f, center = Offset(x, y + bob * 0.25f))
-        drawArc(
-            color = hair,
-            startAngle = 95f,
-            sweepAngle = 170f,
-            useCenter = true,
-            topLeft = Offset(x - 10f, y - 10f + bob * 0.25f),
-            size = Size(20f, 20f)
+        // Pixel-art head with hairstyle
+        drawImage(
+            image = HeroTextures.head(skin, hair, hairStyle),
+            dstOffset = IntOffset((x - 12f).roundToInt(), (y - 12f + bob * 0.25f).roundToInt()),
+            dstSize = IntSize(24, 24),
+            filterQuality = FilterQuality.None
         )
-        if (hairStyle == 1) {
-            drawRect(hair, Offset(x - 8f, y - 2.5f + bob * 0.25f), Size(14f, 5f))
-        } else if (hairStyle == 5) {
-            drawRect(Color(0xFF00E5FF), Offset(x + 4f, y - 6f + bob * 0.25f), Size(4f, 12f))
-        }
     }
 
     if (domeActive) {

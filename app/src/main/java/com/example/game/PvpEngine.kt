@@ -35,6 +35,7 @@ data class PvpBullet(
 
 data class PvpOpponent(
     var userId: String = "bot",
+    val motion: DeadReckoning = DeadReckoning(),
     var nickname: String = "Бот-Дуэлянт",
     var x: Float = 1220f,
     var y: Float = 500f,
@@ -253,6 +254,7 @@ class PvpEngine(
             snapDistance > 360f
         opponent.userId = remote.userId
         opponent.nickname = remote.nickname
+        opponent.motion.onSnapshot(nx, ny)
         opponent.targetX = nx
         opponent.targetY = ny
         opponent.targetAimAngle = nAim
@@ -460,6 +462,8 @@ class PvpEngine(
         } else if (opponent.hasRemoteSnapshot) {
             val prevX = opponent.x
             val prevY = opponent.y
+            opponent.targetX = opponent.motion.predictX().coerceIn(38f, arenaWidth - 38f)
+            opponent.targetY = opponent.motion.predictY().coerceIn(38f, arenaHeight - 38f)
             val posAlpha = 1f - exp(-14f * dt)
             val aimAlpha = 1f - exp(-18f * dt)
             opponent.x += (opponent.targetX - opponent.x) * posAlpha
